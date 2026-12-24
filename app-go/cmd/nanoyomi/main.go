@@ -38,10 +38,13 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:   "NanoYomi (MyGo)",
-			Width:   1200,
-			Height:  800,
-			Content: ui.View(app.View),
+			Title:             "Nano",
+			Width:             1600,
+			Height:            1000,
+			TitleBarStyle:     mygo.TitleBarHidden,
+			TitleBarHeight:    32,
+			HideWindowButtons: true,
+			Content:           ui.View(app.View),
 		})
 	})
 

@@ -100,3 +100,8 @@ go test -run TestLiveHostContracts -v ./internal/host/
 # 2) 真实 MyGo WebView 端到端桥接测试（需要在有桌面显示会话的机器上运行；内部自动编译并在主 goroutine 拉起 MyGo 窗口）
 NANO_E2E_WEBVIEW=1 go test -run TestWebViewBridgeLive -v -timeout=120s ./internal/gui/
 ```
+
+## 桌面界面页面与资源说明
+
+- **页面路由**：左侧固定侧边栏（可折叠，窄窗口自动收起）与全局搜索（`Ctrl+K`）串起：书库 Library（`s`/Library 路由）、Updates 新着、History 履历、Downloaded 取得、Saved 保存/收藏、Extensions 扩展（INSTALLED / AVAILABLE 仓库列表与本地 `.jar` 导入、更新检查）、Settings 设定（常规、跟踪、备份、SyncYomi、数据目录等）、Browse 浏览（Popular / Latest / 搜索、来源筛选）、Manga 详情（封面、作者、状态、题材标签、章节列表、下载 CBZ、未读筛选、Mark all read、AniList 绑定同步、Migrate、Browser 打开）以及沉浸式 Manga Reader（RTL 右翻 / LTR 左翻 / Vertical 条漫、底栏章节跳转与缩放、键盘快捷键 `←`/`→` 翻页、`H` 隐藏工具栏、`Esc` 返回）。下载中的章节在列表项显示实时进度条。
+- **字体与图标资源**：`internal/gui/assets/fonts/` 内嵌 Big Shoulders Display 与 IBM Plex Sans/Mono（均遵循 SIL Open Font License 1.1，授权全文见 `assets/fonts/LICENSE-OFL.txt`）；`internal/gui/assets/icons/` 内 SVG 图标复用自 NanoYomi 原仓库（遵循本仓库根目录 Apache-2.0 LICENSE）。

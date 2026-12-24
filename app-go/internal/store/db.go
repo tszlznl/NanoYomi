@@ -232,6 +232,48 @@ ORDER BY s.updated_at DESC, s.title ASC`)
 	return out, rows.Err()
 }
 
+// ListAllSeries returns every series known to the database (library members and non-library browse/history entries).
+func (d *DB) ListAllSeries() ([]SeriesRecord, error) {
+	rows, err := d.sql.Query(`
+SELECT s.id, s.source_id, s.url, s.title, s.in_library, s.body_json, s.chapters_json, s.updated_at,
+       (SELECT COUNT(*) FROM chapter_progress p WHERE p.series_id = s.id AND p.completed = 1) AS read_count
+FROM series s
+ORDER BY s.updated_at DESC, s.title ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []SeriesRecord
+	for rows.Next() {
+		var rec SeriesRecord
+		var inLib, readCount int
+		var bodyJSON, chaptersJSON string
+		if err := rows.Scan(&rec.ID, &rec.SourceID, &rec.URL, &rec.Title, &inLib, &bodyJSON, &chaptersJSON, &rec.UpdatedAt, &readCount); err != nil {
+			return nil, err
+		}
+		rec.InLibrary = inLib == 1
+		_ = json.Unmarshal([]byte(bodyJSON), &rec.Manga)
+		_ = json.Unmarshal([]byte(chaptersJSON), &rec.Chapters)
+		if unread := len(rec.Chapters) - readCount; unread > 0 {
+			rec.UnreadCount = unread
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// GetSeriesBySourceAndURL finds an already-known series by its source ID and manga URL.
+func (d *DB) GetSeriesBySourceAndURL(sourceID int64, url string) (SeriesRecord, bool) {
+	var id int64
+	err := d.sql.QueryRow(`SELECT id FROM series WHERE source_id = ? AND url = ?`, sourceID, url).Scan(&id)
+	if err != nil {
+		return SeriesRecord{}, false
+	}
+	rec, err := d.GetSeries(id)
+	return rec, err == nil
+}
+
 // SaveProgress persists the user's current reading position for a chapter.
 func (d *DB) SaveProgress(seriesID int64, chapterURL string, pageIndex int, completed bool) error {
 	comp := 0
@@ -262,15 +304,13 @@ func (d *DB) MarkChaptersRead(seriesID int64, chapterURLs []string, completed bo
 	if completed {
 		comp = 1
 	}
-	now := time.Now().Unix()
 	for _, u := range chapterURLs {
 		if _, err := tx.Exec(`
 INSERT INTO chapter_progress (series_id, chapter_url, page_index, completed, read_at)
-VALUES (?, ?, 0, ?, ?)
+VALUES (?, ?, 0, ?, 0)
 ON CONFLICT(series_id, chapter_url) DO UPDATE SET
-	completed = excluded.completed,
-	read_at = excluded.read_at`,
-			seriesID, u, comp, now,
+	completed = excluded.completed`,
+			seriesID, u, comp,
 		); err != nil {
 			return err
 		}
@@ -338,6 +378,7 @@ func (d *DB) ListHistory(limit int) ([]HistoryEntry, error) {
 SELECT p.series_id, s.source_id, s.title, p.chapter_url, p.page_index, p.read_at
 FROM chapter_progress p
 JOIN series s ON s.id = p.series_id
+WHERE p.read_at > 0
 ORDER BY p.read_at DESC
 LIMIT ?`, limit)
 	if err != nil {
@@ -352,6 +393,44 @@ LIMIT ?`, limit)
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// DeleteHistoryEntry removes one chapter from the reading history timeline without deleting the chapter itself.
+func (d *DB) DeleteHistoryEntry(seriesID int64, chapterURL string) error {
+	_, err := d.sql.Exec(`UPDATE chapter_progress SET read_at = 0 WHERE series_id = ? AND chapter_url = ?`, seriesID, chapterURL)
+	return err
+}
+
+// ClearHistory clears all timestamps from the reading history timeline (progress completion flags are kept).
+func (d *DB) ClearHistory() error {
+	_, err := d.sql.Exec(`UPDATE chapter_progress SET read_at = 0 WHERE read_at <> 0`)
+	return err
+}
+
+// ListAllProgress returns all chapter progress records grouped by series ID for library overview badges and bars.
+func (d *DB) ListAllProgress() (map[int64]map[string]ProgressRecord, error) {
+	rows, err := d.sql.Query(`SELECT series_id, chapter_url, page_index, completed, read_at FROM chapter_progress`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[int64]map[string]ProgressRecord)
+	for rows.Next() {
+		var r ProgressRecord
+		var comp int
+		if err := rows.Scan(&r.SeriesID, &r.ChapterURL, &r.PageIndex, &comp, &r.ReadAt); err != nil {
+			return nil, err
+		}
+		r.Completed = comp == 1
+		m := out[r.SeriesID]
+		if m == nil {
+			m = make(map[string]ProgressRecord)
+			out[r.SeriesID] = m
+		}
+		m[r.ChapterURL] = r
 	}
 	return out, rows.Err()
 }

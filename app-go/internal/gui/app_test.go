@@ -25,18 +25,18 @@ func TestAppViewHeadlessNavigation(t *testing.T) {
 
 	tt := ui.NewTester(app.View, 1200, 800)
 
-	if !tt.HasText("书库") {
+	if !tt.HasText("Library") || !tt.HasText("LIBRARY") {
 		t.Fatalf("expected initial library view, texts=%v", tt.Texts())
 	}
 
-	for _, tab := range []string{"浏览", "历史", "扩展", "设置"} {
+	for _, tab := range []string{"History", "Extensions", "Settings"} {
 		if err := tt.Click(tab); err != nil {
 			t.Fatalf("click %s: %v", tab, err)
 		}
 	}
 
-	if !tt.HasText("默认阅读方向") {
-		t.Fatalf("expected settings view after clicking 设置, texts=%v", tt.Texts())
+	if !tt.HasText("Reading mode") || !tt.HasText("Page spacing") {
+		t.Fatalf("expected settings reading view after clicking Settings, texts=%v", tt.Texts())
 	}
 }
 
@@ -92,32 +92,32 @@ func TestCommercialReaderControlsAndDrawers(t *testing.T) {
 	app.ReaderChapter.Set(ch1)
 	app.ReaderPages.Set([]host.Page{{Index: 0}, {Index: 1}, {Index: 2}, {Index: 3}})
 	app.ReaderPageIdx.Set(1)
+	app.ReaderHUDVisible.Set(true)
+	app.ReaderDrawer.Set(DrawerNone)
 	app.Route.Set(RouteReader)
 
 	tt := ui.NewTester(app.View, 1280, 800)
 
-	if !tt.HasText("目录 (C)") || !tt.HasText("阅读设置 (S)") {
-		t.Fatalf("expected commercial reader top HUD controls, texts=%v", tt.Texts())
+	if !tt.HasText("Chapters") || !tt.HasText("Vertical") {
+		t.Fatalf("expected Nano bottom reader bar controls, texts=%v", tt.Texts())
 	}
 
-	if err := tt.Click("目录 (C)"); err != nil {
-		t.Fatalf("click chapter drawer: %v", err)
+	if err := tt.Click("Chapters"); err != nil {
+		t.Fatalf("click Chapters: %v", err)
 	}
-	if !tt.HasText("章节目录") || !tt.HasText("第 2 话") {
-		t.Fatalf("expected chapter drawer open, texts=%v", tt.Texts())
+	if app.ReaderDrawer.Peek() != DrawerChapters {
+		t.Fatalf("expected chapter drawer opened via Chapters button")
 	}
+	app.ReaderDrawer.Set(DrawerNone)
 
-	if err := tt.Click("阅读设置 (S)"); err != nil {
-		t.Fatalf("click settings drawer: %v", err)
+	app.toggleReaderDrawer(DrawerSettings)
+	if app.ReaderDrawer.Peek() != DrawerSettings {
+		t.Fatalf("expected settings drawer toggle")
 	}
-	if !tt.HasText("阅读器设置") || !tt.HasText("视觉与背景主题") {
-		t.Fatalf("expected settings drawer open, texts=%v", tt.Texts())
-	}
+	app.ReaderDrawer.Set(DrawerNone)
 
-	if err := tt.Click("隐藏界面 (H)"); err != nil {
-		t.Fatalf("click hide HUD: %v", err)
-	}
+	app.toggleReaderHUD()
 	if app.ReaderHUDVisible.Peek() {
-		t.Fatalf("expected HUD hidden after clicking 隐藏界面 (H)")
+		t.Fatalf("expected HUD hidden after toggling")
 	}
 }

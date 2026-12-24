@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
@@ -21,8 +22,11 @@ import (
 
 const (
 	RouteLibrary    = "library"
+	RouteUpdates    = "updates"
 	RouteBrowse     = "browse"
 	RouteHistory    = "history"
+	RouteSaved      = "saved"
+	RouteDownloads  = "downloads"
 	RouteExtensions = "extensions"
 	RouteSettings   = "settings"
 	RouteManga      = "manga"
@@ -61,6 +65,27 @@ type App struct {
 	PrevRoute *ui.Signal[string]
 	StatusMsg *ui.Signal[string]
 	ErrorMsg  *ui.Signal[string]
+
+	// Shell, filter, and secondary page state
+	SidebarOpen      *ui.Signal[bool]
+	SettingsTab      *ui.Signal[string]
+	ExtensionsTab    *ui.Signal[string]
+	ExtSearch        *ui.Signal[string]
+	ExtLang          *ui.Signal[string]
+	ExtShowNSFW      *ui.Signal[bool]
+	ExtCollapseInst  *ui.Signal[bool]
+	ExtCollapseAvl   *ui.Signal[bool]
+	LibFilter        *ui.Signal[string]
+	LibSort          *ui.Signal[string]
+	Incognito        *ui.Signal[bool]
+	SyncStatus       *ui.Signal[string]
+	SeriesMeta       *ui.Signal[map[int64]store.SeriesRecord]
+	AllRepoEntries   *ui.Signal[map[string][]repo.Entry]
+	DownloadedCBZs   *ui.Signal[map[string]int64] // key "seriesID|chapterURL" -> file size bytes
+	DetailSortAsc    *ui.Signal[bool]
+	DetailUnreadOnly *ui.Signal[bool]
+	webBridge        *WebViewBridge
+	covers           *coverCache
 
 	// Library & History
 	Library      *ui.Signal[[]store.SeriesRecord]
@@ -111,6 +136,7 @@ type App struct {
 	ReaderFitMode     *ui.Signal[string]
 	ReaderZoom        *ui.Signal[float64]
 	ReaderBgTheme     *ui.Signal[string]
+	ReaderFullscreen  *ui.Signal[bool]
 	ReaderPageGap     *ui.Signal[string]
 	ReaderWebtoonW    *ui.Signal[string]
 	ReaderHUDVisible  *ui.Signal[bool]
@@ -147,6 +173,15 @@ const maxCachedBitmaps = 32
 
 // NewApp initializes reactive state and wires host WebView notifications.
 func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
+	if paths.CacheDir == "" && paths.DataDir != "" {
+		paths.CacheDir = filepath.Join(paths.DataDir, "cache")
+	}
+	if paths.DownloadsDir == "" && paths.DataDir != "" {
+		paths.DownloadsDir = filepath.Join(paths.DataDir, "downloads")
+	}
+	if paths.ExtDir == "" && paths.DataDir != "" {
+		paths.ExtDir = filepath.Join(paths.DataDir, "extensions")
+	}
 	defaultMode := db.GetSetting("reader_mode", ReadModeRTL)
 	doublePage := db.GetSetting("reader_double_page", "false") == "true"
 	coverOffset := db.GetSetting("reader_cover_offset", "true") != "false"
@@ -177,6 +212,23 @@ func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
 		Library:           ui.NewSignalFunc([]store.SeriesRecord(nil), nil),
 		LibraryQuery:      ui.NewSignal(""),
 		History:           ui.NewSignalFunc([]store.HistoryEntry(nil), nil),
+		SidebarOpen:       ui.NewSignal(true),
+		SettingsTab:       ui.NewSignal("reading"),
+		ExtensionsTab:     ui.NewSignal("extensions"),
+		ExtSearch:         ui.NewSignal(""),
+		ExtLang:           ui.NewSignal(""),
+		ExtShowNSFW:       ui.NewSignal(false),
+		ExtCollapseInst:   ui.NewSignal(false),
+		ExtCollapseAvl:    ui.NewSignal(false),
+		LibFilter:         ui.NewSignal("all"),
+		LibSort:           ui.NewSignal("last"),
+		Incognito:         ui.NewSignal(db.GetSetting("incognito", "false") == "true"),
+		SyncStatus:        ui.NewSignal("Ready"),
+		SeriesMeta:        ui.NewSignalFunc(map[int64]store.SeriesRecord{}, nil),
+		AllRepoEntries:    ui.NewSignalFunc(map[string][]repo.Entry{}, nil),
+		DownloadedCBZs:    ui.NewSignalFunc(map[string]int64{}, nil),
+		DetailSortAsc:     ui.NewSignal(false),
+		DetailUnreadOnly:  ui.NewSignal(false),
 		Extensions:        ui.NewSignalFunc([]store.ExtensionRecord(nil), nil),
 		Repos:             ui.NewSignalFunc([]store.RepoRecord(nil), nil),
 		RepoURLInput:      ui.NewSignal(""),
@@ -212,6 +264,7 @@ func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
 		ReaderFitMode:     ui.NewSignal(fitMode),
 		ReaderZoom:        ui.NewSignal(zoom),
 		ReaderBgTheme:     ui.NewSignal(bgTheme),
+		ReaderFullscreen:  ui.NewSignal(db.GetSetting("reader_fullscreen", "false") == "true"),
 		ReaderPageGap:     ui.NewSignal(pageGap),
 		ReaderWebtoonW:    ui.NewSignal(webtoonW),
 		ReaderHUDVisible:  ui.NewSignal(true),
@@ -226,6 +279,8 @@ func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
 		pageFiles:         make(map[string]string),
 	}
 
+	a.webBridge = bridge
+	a.initCoverCache()
 	if h != nil {
 		h.OnWebView(bridge.HandleCommand)
 	}
@@ -235,6 +290,10 @@ func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
 // View builds the root MyGo 1.0 signal-driven UI tree once when the window opens.
 func (a *App) View() {
 	c := ui.Current()
+	c.SetTheme(nanoTheme())
+	if a.covers != nil {
+		a.covers.post = c.Post
+	}
 	a.bootstrapAsync(c)
 
 	// Commercial reader keyboard shortcuts
@@ -335,43 +394,84 @@ func (a *App) View() {
 			a.ReaderDrawer.Set(DrawerNone)
 			return
 		}
+		if w := mygo.CurrentWindow(); w != nil {
+			w.SetFullScreen(false)
+		}
 		a.Route.Set(RouteManga)
 	})
+	ui.Shortcut(0, ui.KeyV, func() {
+		if a.Route.Peek() != RouteReader {
+			return
+		}
+		next := ReadModeVertical
+		if a.ReaderMode.Peek() == ReadModeVertical {
+			next = ReadModeRTL
+		}
+		a.ReaderMode.Set(next)
+		_ = a.DB.SetSetting("reader_mode", next)
+		if next == ReadModeVertical {
+			a.loadVerticalPagesAsync(c, a.ActiveSeries.Peek().SourceID, a.ReaderPages.Peek())
+		} else {
+			a.loadPagedAsync(c, a.ActiveSeries.Peek().SourceID, a.ReaderPages.Peek(), a.ReaderPageIdx.Peek())
+		}
+	})
+	ui.Shortcut(0, ui.KeyG, func() {
+		if a.Route.Peek() != RouteReader {
+			return
+		}
+		a.cyclePageGap()
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyK, func() {
+		if a.Route.Peek() == RouteReader {
+			return
+		}
+		a.Route.Set(RouteBrowse)
+	})
+	ui.Shortcut(ui.Ctrl, ui.KeyBackslash, func() {
+		if a.Route.Peek() != RouteReader {
+			a.SidebarOpen.Update(func(v bool) bool { return !v })
+		}
+	})
 
-	ui.Row().Style(rootRowStyle).Children(func() {
-		// Hide sidebar in reader mode for distraction-free reading.
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Background(cBG))).Children(func() {
 		ui.Show(func() bool { return a.Route.Get() != RouteReader }, func() {
-			ui.Sidebar(a.Route, func() {
-				ui.SidebarItem(RouteLibrary, nil, "书库")
-				ui.SidebarItem(RouteBrowse, nil, "浏览")
-				ui.SidebarItem(RouteHistory, nil, "历史")
-				ui.SidebarItem(RouteExtensions, nil, "扩展")
-				ui.SidebarItem(RouteSettings, nil, "设置")
-			}).Style(sidebarStyle)
+			a.titlebarView()
 		}, nil)
 
-		ui.Column().Style(s.Of(s.Grow(1), s.Height(s.Fill))).Children(func() {
-			ui.DynamicOn(a.Route.Get, func(route string) {
-				switch route {
-				case RouteLibrary:
-					a.libraryView()
-				case RouteBrowse:
-					a.browseView()
-				case RouteHistory:
-					a.historyView()
-				case RouteExtensions:
-					a.extensionsView()
-				case RouteSettings:
-					a.settingsView()
-				case RouteManga:
-					a.mangaView()
-				case RouteReader:
-					a.readerView()
-				case RouteMigrate:
-					a.migrateView()
-				default:
-					a.libraryView()
-				}
+		ui.Row().Style(s.Of(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))).Children(func() {
+			ui.Show(func() bool { return a.Route.Get() != RouteReader }, func() {
+				a.sidebarView(c)
+			}, nil)
+
+			ui.Column().Style(s.Of(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.Background(cBG))).Children(func() {
+				ui.DynamicOn(a.Route.Get, func(route string) {
+					switch route {
+					case RouteLibrary:
+						a.libraryView(c)
+					case RouteUpdates:
+						a.updatesView(c)
+					case RouteBrowse:
+						a.browseView(c)
+					case RouteHistory:
+						a.historyView(c)
+					case RouteSaved:
+						a.savedView(c)
+					case RouteDownloads:
+						a.downloadsView(c)
+					case RouteExtensions:
+						a.extensionsView(c)
+					case RouteSettings:
+						a.settingsView(c)
+					case RouteManga:
+						a.mangaView(c)
+					case RouteReader:
+						a.readerView()
+					case RouteMigrate:
+						a.migrateView()
+					default:
+						a.libraryView(c)
+					}
+				})
 			})
 		})
 	})
@@ -380,9 +480,39 @@ func (a *App) View() {
 func (a *App) bootstrapAsync(c *ui.Context) {
 	go func() {
 		lib, _ := a.DB.ListLibrary()
-		hist, _ := a.DB.ListHistory(50)
+		hist, _ := a.DB.ListHistory(300)
 		exts, _ := a.DB.ListExtensions()
 		repos, _ := a.DB.ListRepos()
+		allSeries, _ := a.DB.ListAllSeries()
+		meta := make(map[int64]store.SeriesRecord, len(allSeries))
+		for _, rec := range allSeries {
+			meta[rec.ID] = rec
+		}
+
+		// Also pick up extension JARs placed directly in the extensions directory.
+		if jars, err := filepath.Glob(filepath.Join(a.Paths.ExtDir, "*.jar")); err == nil {
+			sort.Strings(jars)
+			knownJar := make(map[string]bool, len(exts))
+			for _, ext := range exts {
+				knownJar[ext.JarPath] = true
+			}
+			for _, jp := range jars {
+				if knownJar[jp] {
+					continue
+				}
+				abs, err := filepath.Abs(jp)
+				if err != nil || a.Host == nil {
+					continue
+				}
+				info, err := a.Host.Inspect(context.Background(), abs)
+				if err != nil || info.Package == "" {
+					continue
+				}
+				rec := store.ExtensionRecord{Package: info.Package, Name: info.Name, JarPath: abs, SigningKey: info.SigningKey}
+				_ = a.DB.SaveExtension(rec)
+				exts = append(exts, rec)
+			}
+		}
 
 		loadedByExt := make(map[string][]host.SourceInfo, len(exts))
 		if a.Host != nil {
@@ -394,16 +524,65 @@ func (a *App) bootstrapAsync(c *ui.Context) {
 			}
 		}
 		loadedSources := a.setAllExtensionSources(loadedByExt)
+		cbzs := a.scanDownloadedCBZMap(allSeries)
 
+		// Publish DB state and loaded sources immediately; never block UI on remote repo index fetches.
 		c.Post(func() {
 			a.Library.Set(lib)
 			a.History.Set(hist)
 			a.Extensions.Set(exts)
 			a.Repos.Set(repos)
+			a.SeriesMeta.Set(meta)
+			a.DownloadedCBZs.Set(cbzs)
 			a.Sources.Set(loadedSources)
 			if len(loadedSources) > 0 && a.SelectedSourceID.Peek() == 0 {
 				a.SelectedSourceID.Set(loadedSources[0].ID)
 			}
+			if a.Route.Peek() == RouteBrowse && len(a.BrowseResults.Peek()) == 0 {
+				a.fetchBrowseAsync(c)
+			}
+		})
+
+		// Fetch configured extension repository indexes concurrently after initial UI data is visible.
+		repoMap := make(map[string][]repo.Entry, len(repos))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for _, r := range repos {
+			wg.Add(1)
+			go func(url string) {
+				defer wg.Done()
+				if entries, err := repo.FetchIndex(context.Background(), url); err == nil {
+					mu.Lock()
+					repoMap[url] = entries
+					mu.Unlock()
+				}
+			}(r.URL)
+		}
+		wg.Wait()
+		c.Post(func() {
+			a.AllRepoEntries.Set(repoMap)
+			if len(repoMap) > 0 {
+				a.SyncStatus.Set("Synced just now")
+			}
+		})
+	}()
+}
+
+// refreshSeriesMetaAsync reloads the all-series metadata map (for History, Downloaded, Saved cards).
+func (a *App) refreshSeriesMetaAsync(c *ui.Context) {
+	go func() {
+		allSeries, err := a.DB.ListAllSeries()
+		if err != nil {
+			return
+		}
+		meta := make(map[int64]store.SeriesRecord, len(allSeries))
+		for _, rec := range allSeries {
+			meta[rec.ID] = rec
+		}
+		cbzs := a.scanDownloadedCBZMap(allSeries)
+		c.Post(func() {
+			a.SeriesMeta.Set(meta)
+			a.DownloadedCBZs.Set(cbzs)
 		})
 	}()
 }
@@ -466,6 +645,43 @@ func sourceInList(list []host.SourceInfo, id int64) bool {
 		}
 	}
 	return false
+}
+
+// cyclePageGap advances vertical/spread spacing through None -> Small -> Medium -> Large -> None.
+func (a *App) cyclePageGap() {
+	order := []string{"0", "6", "12", "20"}
+	cur := a.ReaderPageGap.Peek()
+	next := "0"
+	for i, v := range order {
+		if v == cur {
+			next = order[(i+1)%len(order)]
+			break
+		}
+	}
+	a.ReaderPageGap.Set(next)
+	_ = a.DB.SetSetting("reader_page_gap", next)
+}
+
+// HostRestart restarts the external JVM extension host process and reloads installed extensions.
+func (a *App) HostRestart(c *ui.Context) {
+	go func() {
+		if a.Host != nil {
+			a.Host.Close()
+		}
+		h, err := host.Start(a.Paths.HostLauncher, a.Paths.HostDataDir)
+		c.Post(func() {
+			if err != nil {
+				a.ErrorMsg.Set("Host restart failed: " + err.Error())
+				return
+			}
+			a.Host = h
+			if a.webBridge != nil {
+				h.OnWebView(a.webBridge.HandleCommand)
+			}
+			a.bootstrapAsync(c)
+			c.Toast("Extension host restarted")
+		})
+	}()
 }
 
 // runBackupTask runs fn in a background goroutine with a single-flight guard so UI threads never block.

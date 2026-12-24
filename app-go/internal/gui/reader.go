@@ -32,6 +32,11 @@ func (a *App) openChapter(c *ui.Context, rec store.SeriesRecord, ch host.Chapter
 	a.ReaderLoading.Set(true)
 	a.ErrorMsg.Set("")
 	a.Route.Set(RouteReader)
+	if a.ReaderFullscreen.Peek() {
+		if w := mygo.CurrentWindow(); w != nil {
+			w.SetFullScreen(true)
+		}
+	}
 	a.webtoonScrollOffset = 0
 	a.webtoonLastSavedIdx = -1
 
@@ -540,13 +545,13 @@ func (a *App) readerView() {
 			bm2 := a.ReaderBitmap2.Get()
 			isSpread := bm1 != nil && bm2 != nil
 
-			ui.ScrollView().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill))).Children(func() {
+			ui.Box().Style(s.Of(
+				s.Width(s.Fill), s.Height(s.Fill), s.Padding(24, 16),
+				s.Align(s.Center), s.Justify(s.Center),
+			)).Children(func() {
 				ui.Row().Style(s.Of(
-					s.Width(s.Fill),
-					s.Height(s.Fill),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Gap(gap),
+					s.Width(s.Fill), s.Height(s.Fill),
+					s.Align(s.Center), s.Justify(s.Center), s.Gap(gap),
 				)).Children(func() {
 					if mode == ReadModeRTL && bm2 != nil {
 						a.renderMangaImage(bm2, isSpread)
@@ -611,123 +616,107 @@ func (a *App) readerView() {
 			})
 		}, nil)
 
-		// Layer 4A: Floating translucent Top HUD
+		// Layer 4: Original Nano bottom floating pill toolbar + left page caption + right shortcut legend
 		ui.Show(a.ReaderHUDVisible, func() {
-			ui.Row().Style(readerHUDTopStyle).Children(func() {
-				ui.Button("返回 (Esc)").OnClick(func() {
-					a.ReaderDrawer.Set(DrawerNone)
-					a.Route.Set(RouteManga)
-				})
-				ui.Column().Style(s.Of(s.Grow(1), s.Gap(1))).Children(func() {
-					ui.Text(func() string {
-						return a.ActiveSeries.Get().Title
-					}).Style(readerHUDTitleStyle)
-					ui.Text(func() string {
-						return fmt.Sprintf("%s · %s", a.ReaderChapter.Get().Name, a.pageLabel())
-					}).Style(readerHUDMutedStyle)
-				})
-				ui.Button("目录 (C)").OnClick(func() {
-					a.toggleReaderDrawer(DrawerChapters)
-				})
-				ui.Button("阅读设置 (S)").OnClick(func() {
-					a.toggleReaderDrawer(DrawerSettings)
-				})
-				ui.Button("全屏 (F)").OnClick(func() {
-					if w := mygo.CurrentWindow(); w != nil {
-						w.ToggleFullScreen()
+			// Centered bottom floating bar wrapper
+			ui.Row().Style(s.Of(
+				s.Position(s.Absolute), s.Bottom(20), s.Left(0), s.Right(0),
+				s.Justify(s.Center), s.ZIndex(30),
+			)).Children(func() {
+				ui.Row().Style(readerBottomBarStyle).Children(func() {
+					barText := func(label string, onClick func()) {
+						ui.Box().Style(
+							s.Height(34), s.Padding(0, 11), s.Radius(999),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
+						).OnClick(onClick).Children(func() {
+							ui.Text(label).Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cBody), s.SingleLine(true))
+						})
 					}
-				})
-				ui.Button("隐藏界面 (H)").OnClick(func() {
-					a.ReaderDrawer.Set(DrawerNone)
-					a.ReaderHUDVisible.Set(false)
+					barSep := func() {
+						ui.Box().Style(s.Width(1), s.Height(18), s.Background(cLine), s.NoShrink(true))
+					}
+					modePill := func(label, modeID string) {
+						ui.Row().Style(
+							s.Height(32), s.Padding(0, 12), s.Radius(999),
+							s.Align(s.Center), s.Justify(s.Center),
+							s.Background(func() s.Color {
+								if a.ReaderMode.Get() == modeID {
+									return cSel
+								}
+								return s.RGBA(0, 0, 0, 0)
+							}),
+							s.Cursor(s.CursorPointer), s.NoShrink(true),
+						).OnClick(func() {
+							a.ReaderMode.Set(modeID)
+							_ = a.DB.SetSetting("reader_mode", modeID)
+							pages := a.ReaderPages.Peek()
+							srcID := a.ActiveSeries.Peek().SourceID
+							if modeID == ReadModeVertical {
+								a.loadVerticalPagesAsync(c, srcID, pages)
+							} else {
+								a.loadPagedAsync(c, srcID, pages, a.ReaderPageIdx.Peek())
+							}
+						}).Children(func() {
+							ui.Text(label).Style(s.Font(fontSans), s.FontSize(12), s.TextColor(func() s.Color {
+								if a.ReaderMode.Get() == modeID {
+									return cOnSel
+								}
+								return cBody
+							}), s.FontWeight(s.Medium), s.SingleLine(true))
+						})
+					}
+
+					barText("‹", func() { a.switchAdjacentChapter(c, 1) })
+					barText("Chapters", func() { a.toggleReaderDrawer(DrawerChapters) })
+					barText("›", func() { a.switchAdjacentChapter(c, -1) })
+					barSep()
+
+					modePill("Left to right", ReadModeLTR)
+					modePill("Right to left", ReadModeRTL)
+					modePill("Vertical", ReadModeVertical)
+					barSep()
+
+					barText("Gap", func() { a.cyclePageGap() })
+					barText("−", func() { a.adjustZoom(-0.1) })
+					ui.Box().Style(
+						s.Height(32), s.Padding(0, 9), s.Align(s.Center), s.Justify(s.Center),
+						s.Cursor(s.CursorPointer), s.NoShrink(true),
+					).OnClick(func() { a.setZoom(1.0) }).Children(func() {
+						ui.Text(func() string {
+							return fmt.Sprintf("%d%%", int(math.Round(a.ReaderZoom.Get()*100)))
+						}).Style(s.Font(fontMono), s.FontSize(11.5), s.TextColor(cBody))
+					})
+					barText("+", func() { a.adjustZoom(0.1) })
+					barSep()
+
+					barText("Close", func() {
+						a.ReaderDrawer.Set(DrawerNone)
+						if w := mygo.CurrentWindow(); w != nil {
+							w.SetFullScreen(false)
+						}
+						a.Route.Set(RouteManga)
+					})
 				})
 			})
-		}, nil)
 
-		// Layer 4B: Floating translucent Bottom HUD (chapter nav + scrubber + quick pills)
-		ui.Show(a.ReaderHUDVisible, func() {
-			ui.Column().Style(readerHUDBottomStyle).Children(func() {
-				// Scrubber row
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(10))).Children(func() {
-					ui.Button("上一话").OnClick(func() {
-						a.switchAdjacentChapter(c, 1)
-					})
-					ui.Show(func() bool { return a.ReaderMode.Get() != ReadModeVertical }, func() {
-						ui.Button("上一页").OnClick(func() {
-							a.prevPage(c)
-						})
-					}, nil)
-					ui.Dynamic(func() {
-						total := len(a.ReaderPages.Get())
-						if total <= 1 || a.ReaderMode.Get() == ReadModeVertical {
-							ui.Spacer()
-							return
-						}
-						ui.Slider(a.ReaderSlider, 1, float64(total)).Style(s.Grow(1)).OnChange(func() {
-							target := int(math.Round(a.ReaderSlider.Peek())) - 1
-							pages := a.ReaderPages.Peek()
-							if target >= 0 && target < len(pages) && target != a.ReaderPageIdx.Peek() {
-								a.ReaderPageIdx.Set(target)
-								a.loadPagedAsync(c, a.ActiveSeries.Peek().SourceID, pages, target)
-							}
-						})
-					})
+			// Bottom-left page indicator & chapter title
+			ui.Column().Style(readerCornerLeftStyle).Children(func() {
+				ui.Row().Style(s.Padding(5, 10), s.Radius(7), s.Background(s.RGBA(13, 12, 11, 0.78))).Children(func() {
 					ui.Text(func() string {
-						return a.pageLabel()
-					}).Style(readerHUDMutedStyle)
-					ui.Show(func() bool { return a.ReaderMode.Get() != ReadModeVertical }, func() {
-						ui.PrimaryButton("下一页").OnClick(func() {
-							a.nextPage(c)
-						})
-					}, nil)
-					ui.Button("下一话").OnClick(func() {
-						a.switchAdjacentChapter(c, -1)
-					})
+						total := len(a.ReaderPages.Get())
+						return fmt.Sprintf("p.%d / %d", a.ReaderPageIdx.Get()+1, total)
+					}).Style(s.Font(fontMono), s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(cText))
 				})
+				ui.Text(func() string { return a.ReaderChapter.Get().Name }).Style(s.Font(fontSans), s.FontSize(11.5), s.TextColor(cMuted), s.SingleLine(true))
+			})
 
-				// Quick-control strip
-				ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(8))).Children(func() {
-					ui.Text("快捷:").Style(readerHUDMutedStyle)
-					ui.SelectNamed(a.ReaderMode, []string{ReadModeRTL, ReadModeLTR, ReadModeVertical}, func(v string) string {
-						switch v {
-						case ReadModeRTL:
-							return "日漫 (右→左)"
-						case ReadModeLTR:
-							return "普通 (左→右)"
-						default:
-							return "条漫 (垂直滚动)"
-						}
-					}).OnChange(func() {
-						mode := a.ReaderMode.Peek()
-						_ = a.DB.SetSetting("reader_mode", mode)
-						pages := a.ReaderPages.Peek()
-						srcID := a.ActiveSeries.Peek().SourceID
-						if mode == ReadModeVertical {
-							a.loadVerticalPagesAsync(c, srcID, pages)
-						} else {
-							a.loadPagedAsync(c, srcID, pages, a.ReaderPageIdx.Peek())
-						}
-					})
-					ui.SelectNamed(a.ReaderFitMode, []string{FitScreen, FitWidth, FitHeight, FitOriginal}, func(v string) string {
-						switch v {
-						case FitWidth:
-							return "适应宽度"
-						case FitHeight:
-							return "适应高度"
-						case FitOriginal:
-							return "原始尺寸"
-						default:
-							return "适应屏幕"
-						}
-					}).OnChange(func() {
-						_ = a.DB.SetSetting("reader_fit_mode", a.ReaderFitMode.Peek())
-					})
-					ui.Spacer()
-					ui.Button("-").OnClick(func() { a.adjustZoom(-0.1) })
-					ui.Button(func() string {
-						return fmt.Sprintf("%d%%", int(math.Round(a.ReaderZoom.Get()*100)))
-					}).OnClick(func() { a.setZoom(1.0) })
-					ui.Button("+").OnClick(func() { a.adjustZoom(0.1) })
+			// Bottom-right shortcut legend
+			ui.Column().Style(readerCornerRightStyle).Children(func() {
+				ui.Column().Style(s.Padding(7, 11), s.Radius(8), s.Gap(3), s.Background(s.RGBA(13, 12, 11, 0.78))).Children(func() {
+					monoLabel("↑ ↓ scroll · ← → chapter · + − zoom ·", 10, cMuted)
+					monoLabel("G gap · V mode · F fullscreen ·", 10, cMuted)
+					monoLabel("B browser · H hide · esc close", 10, cMuted)
 				})
 			})
 		}, nil)
@@ -747,11 +736,9 @@ func (a *App) readerView() {
 func (a *App) readerChapterDrawer(c *ui.Context) {
 	ui.Column().Style(readerDrawerStyle).Children(func() {
 		ui.Row().Style(headerRowStyle).Children(func() {
-			ui.Text("章节目录").Style(readerHUDTitleStyle)
+			ui.Text("Chapters").Style(readerHUDTitleStyle)
 			ui.Spacer()
-			ui.Button("关闭").OnClick(func() {
-				a.ReaderDrawer.Set(DrawerNone)
-			})
+			pillButton(func() { a.ReaderDrawer.Set(DrawerNone) }, func() { pillLabel("Close", cBody) })
 		})
 		ui.Divider()
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {
@@ -792,11 +779,9 @@ func (a *App) readerChapterDrawer(c *ui.Context) {
 func (a *App) readerSettingsDrawer(c *ui.Context) {
 	ui.Column().Style(readerDrawerStyle).Children(func() {
 		ui.Row().Style(headerRowStyle).Children(func() {
-			ui.Text("阅读器设置").Style(readerHUDTitleStyle)
+			ui.Text("Reader settings").Style(readerHUDTitleStyle)
 			ui.Spacer()
-			ui.Button("关闭").OnClick(func() {
-				a.ReaderDrawer.Set(DrawerNone)
-			})
+			pillButton(func() { a.ReaderDrawer.Set(DrawerNone) }, func() { pillLabel("Close", cBody) })
 		})
 		ui.Divider()
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {

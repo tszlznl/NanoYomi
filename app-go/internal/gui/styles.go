@@ -2,6 +2,7 @@ package gui
 
 import (
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -11,36 +12,25 @@ const (
 	BgThemeLight = "light"
 )
 
-func readerCanvasColor(theme string) s.Color {
-	switch theme {
-	case BgThemeBlack:
-		return s.Hex("#000000")
-	case BgThemeSepia:
-		return s.Hex("#F3EBD8")
-	case BgThemeLight:
-		return s.Hex("#FAFAFA")
-	default:
-		return s.Hex("#0D0E12")
-	}
-}
-
 var (
 	rootRowStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
-	)
-
-	sidebarStyle = s.Of(
-		s.Width(210),
-		s.Height(s.Fill),
-		s.Background(s.Palette.Surface),
+		s.Background(cBG),
 	)
 
 	contentColStyle = s.Of(
 		s.Grow(1),
 		s.Height(s.Fill),
-		s.Padding(16),
-		s.Gap(12),
+		s.Padding(20, 36, 16, 36),
+		s.Gap(14),
+		s.Background(cBG),
+	)
+
+	scrollFillStyle = s.Of(
+		s.Grow(1),
+		s.Width(s.Fill),
+		s.MinHeight(0),
 	)
 
 	headerRowStyle = s.Of(
@@ -49,140 +39,318 @@ var (
 		s.Gap(10),
 	)
 
-	titleStyle = s.Of(
-		s.FontSize(20),
+	displayTitleStyle = s.Of(
+		s.Font(fontDisplay),
+		s.FontSize(36),
+		s.FontWeight(s.Black),
+		s.TextColor(cText),
+		s.LetterSpacing(0.4),
+		s.LineHeight(1.05),
+		s.SingleLine(true),
+	)
+
+	sectionTitleStyle = s.Of(
+		s.Font(fontSans),
+		s.FontSize(21),
 		s.FontWeight(s.Bold),
+		s.TextColor(cText),
 	)
 
 	subtitleStyle = s.Of(
-		s.FontSize(13),
-		s.TextColor(s.Palette.TextMuted),
+		s.Font(fontSans),
+		s.FontSize(12),
+		s.TextColor(cMuted),
+		s.LineHeight(1.4),
 	)
 
+	titleStyle = displayTitleStyle
+
 	errorTextStyle = s.Of(
-		s.FontSize(13),
-		s.TextColor(s.Palette.Danger),
+		s.Font(fontSans),
+		s.FontSize(12),
+		s.TextColor(cBad),
 	)
 
 	cardStyle = s.Of(
 		s.Width(s.Fill),
 		s.Padding(12),
-		s.Gap(6),
+		s.Gap(8),
 		s.Radius(10),
-		s.Background(s.Palette.Surface),
+		s.Background(cSurface),
+		s.BorderWidth(1),
+		s.BorderColor(cBorder),
 	)
 
 	cardSelectedStyle = s.Of(
 		cardStyle,
-		s.Background(s.Palette.Accent.Alpha(0.18)),
+		s.Background(cWASH),
+		s.BorderColor(cAccent),
 	)
+)
 
-	scrollFillStyle = s.Of(
-		s.Grow(1),
-		s.Width(s.Fill),
+func monoLabel(txt string, size float32, color s.Color) ui.Element {
+	return ui.Text(txt).Style(
+		s.Font(fontMono),
+		s.FontSize(size),
+		s.TextColor(color),
+		s.LetterSpacing(0.4),
 	)
+}
 
-	// Commercial-grade reader styles
+func monoDynamic(fn func() string, size float32, color s.Color) ui.Element {
+	return ui.Text(fn).Style(
+		s.Font(fontMono),
+		s.FontSize(size),
+		s.TextColor(color),
+		s.LetterSpacing(0.4),
+	)
+}
+
+func headingText(txt string) ui.Element {
+	return ui.Text(txt).Style(displayTitleStyle)
+}
+
+// pillButton renders a Nano-style outlined pill; build emits its inner elements.
+func pillButton(onClick func(), build func()) ui.Element {
+	return pillButtonStyled(false, false, onClick, build)
+}
+
+func pillButtonStyled(accent, cream bool, onClick func(), build func()) ui.Element {
+	return ui.Row().Style(pillButtonAttrs(accent, cream)).OnClick(onClick).Children(build)
+}
+
+func pillButtonAttrs(accent, cream bool) s.Attr {
+	switch {
+	case cream:
+		return s.Of(
+			s.Height(34), s.Padding(0, 15), s.Align(s.Center), s.Justify(s.Center), s.Gap(7),
+			s.Radius(999), s.BorderWidth(1), s.BorderColor(cSel), s.Background(cSel),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Hex("#DCD4C6"))), s.NoShrink(true),
+		)
+	case accent:
+		return s.Of(
+			s.Height(34), s.Padding(0, 16), s.Align(s.Center), s.Justify(s.Center), s.Gap(7),
+			s.Radius(999), s.BorderWidth(1), s.BorderColor(cAccent), s.Background(cAccent),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(cAccentHov)), s.NoShrink(true),
+		)
+	default:
+		return s.Of(
+			s.Height(34), s.Padding(0, 15), s.Align(s.Center), s.Justify(s.Center), s.Gap(7),
+			s.Radius(999), s.BorderWidth(1), s.BorderColor(cLine), s.Background(cField),
+			s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
+		)
+	}
+}
+
+func pillLabel(txt string, color s.Color) ui.Element {
+	return ui.Text(txt).Style(s.Font(fontSans), s.FontSize(12), s.TextColor(color), s.FontWeight(s.Medium), s.SingleLine(true))
+}
+
+func smallPill(label string, active bool, onClick func()) ui.Element {
+	return smallPillLive(label, func() bool { return active }, onClick)
+}
+
+func smallPillLive[T ui.StringValue](label T, activeFn func() bool, onClick func()) ui.Element {
+	return ui.Row().Style(
+		s.Height(30), s.Padding(0, 13), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(999), s.BorderWidth(1),
+		s.BorderColor(func() s.Color {
+			if activeFn() {
+				return cSel
+			}
+			return cLine
+		}),
+		s.Background(func() s.Color {
+			if activeFn() {
+				return cSel
+			}
+			return cField
+		}),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
+	).OnClick(onClick).Children(func() {
+		ui.Text(label).Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true), s.TextColor(func() s.Color {
+			if activeFn() {
+				return cOnSel
+			}
+			return cBody
+		}))
+	})
+}
+
+func smallPillAttrs(active bool) s.Attr {
+	if active {
+		return s.Of(
+			s.Height(30), s.Padding(0, 13), s.Align(s.Center), s.Justify(s.Center),
+			s.Radius(999), s.BorderWidth(1), s.BorderColor(cSel), s.Background(cSel),
+			s.Cursor(s.CursorPointer), s.NoShrink(true),
+		)
+	}
+	return s.Of(
+		s.Height(30), s.Padding(0, 13), s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(999), s.BorderWidth(1), s.BorderColor(cLine), s.Background(cField),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
+	)
+}
+
+func iconSquareBtn(iconName string, tip string, onClick func()) ui.Element {
+	return ui.Row().Style(
+		s.Width(34), s.Height(34),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Radius(8),
+		s.BorderWidth(1), s.BorderColor(cLine),
+		s.Background(cField),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(cHover)),
+		s.NoShrink(true),
+	).OnClick(onClick).Tooltip(tip).Children(func() {
+		iconEl(iconName, 15, cBody)
+	})
+}
+
+func nanoTextInput(sig *ui.Signal[string], placeholder string, onSubmit func()) ui.Element {
+	in := ui.TextInput(sig).Placeholder(placeholder)
+	if onSubmit != nil {
+		in = in.OnSubmit(onSubmit)
+	}
+	return in.Style(
+		s.Font(fontSans),
+		s.FontSize(12),
+		s.TextColor(cText),
+		s.PlaceholderColor(cFaint),
+		s.Background(cField),
+		s.BorderWidth(1),
+		s.BorderColor(cLine),
+		s.Radius(9),
+		s.Height(34),
+	)
+}
+
+func progressBarLine(frac float64) ui.Element {
+	return ui.Box().Style(
+		s.Width(s.Fill), s.Height(3), s.Radius(2), s.Background(cHover), s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Box().Style(s.Width(s.Percent(float32(clamp01(frac)*100))), s.Height(s.Fill), s.Background(cBar))
+	})
+}
+
+func clamp01(f float64) float64 {
+	if f < 0 {
+		return 0
+	}
+	if f > 1 {
+		return 1
+	}
+	return f
+}
+
+// Reader styles
+var (
 	readerZStackStyle = s.Of(
 		s.Width(s.Fill),
 		s.Height(s.Fill),
 	)
 
-	readerHUDTopStyle = s.Of(
-		s.Position(s.Absolute),
-		s.Top(0),
-		s.Left(0),
-		s.Right(0),
-		s.ZIndex(30),
+	readerBottomBarStyle = s.Of(
+		s.Padding(5, 8),
+		s.Gap(3),
 		s.Align(s.Center),
-		s.Gap(10),
-		s.Padding(10, 16),
-		s.Background(s.RGBA(14, 15, 20, 0.90)),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.10)),
+		s.Justify(s.Center),
+		s.Radius(999),
+		s.Background(s.RGBA(20, 18, 16, 0.96)),
+		s.BorderWidth(1),
+		s.BorderColor(cLine),
 	)
 
-	readerHUDBottomStyle = s.Of(
+	readerCornerLeftStyle = s.Of(
 		s.Position(s.Absolute),
-		s.Bottom(0),
-		s.Left(0),
-		s.Right(0),
-		s.ZIndex(30),
-		s.Gap(8),
-		s.Padding(10, 18, 12, 18),
-		s.Background(s.RGBA(14, 15, 20, 0.90)),
-		s.BorderWidth(1, 0, 0, 0),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.10)),
+		s.Left(24),
+		s.Bottom(84),
+		s.ZIndex(25),
+		s.Gap(3),
+		s.MaxWidth(360),
 	)
+
+	readerCornerRightStyle = s.Of(
+		s.Position(s.Absolute),
+		s.Right(34),
+		s.Bottom(82),
+		s.ZIndex(25),
+		s.Gap(4),
+		s.Align(s.End),
+	)
+
+	readerHUDBottomStyle = readerBottomBarStyle
 
 	readerHUDTitleStyle = s.Of(
-		s.FontSize(14),
-		s.FontWeight(s.Bold),
-		s.TextColor(s.Hex("#F4F4F5")),
+		s.Font(fontSans),
+		s.FontSize(13),
+		s.FontWeight(s.Medium),
+		s.TextColor(cText),
 	)
 
 	readerHUDMutedStyle = s.Of(
-		s.FontSize(12),
-		s.TextColor(s.Hex("#A1A1AA")),
+		s.Font(fontSans),
+		s.FontSize(11),
+		s.TextColor(cMuted),
 	)
 
 	readerPillStyle = s.Of(
 		s.Position(s.Absolute),
-		s.Right(16),
-		s.Bottom(14),
+		s.Right(24),
+		s.Bottom(24),
 		s.ZIndex(25),
 		s.Padding(5, 11),
 		s.Radius(999),
-		s.Background(s.RGBA(14, 15, 20, 0.76)),
+		s.Background(s.RGBA(17, 16, 14, 0.85)),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+		s.BorderColor(cLine),
 	)
 
 	readerDrawerStyle = s.Of(
 		s.Position(s.Absolute),
-		s.Top(56),
-		s.Bottom(92),
-		s.Right(12),
-		s.Width(340),
+		s.Top(16),
+		s.Bottom(78),
+		s.Right(14),
+		s.Width(370),
 		s.ZIndex(40),
 		s.Padding(14),
 		s.Gap(10),
 		s.Radius(12),
-		s.Background(s.RGBA(18, 19, 25, 0.96)),
+		s.Background(s.RGBA(17, 16, 14, 0.97)),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+		s.BorderColor(cLine),
 	)
 
 	readerDrawerHeadingStyle = s.Of(
-		s.FontSize(12),
-		s.FontWeight(s.Bold),
-		s.TextColor(s.Hex("#A1A1AA")),
+		s.Font(fontMono),
+		s.FontSize(11),
+		s.TextColor(cFaint),
 	)
 
 	readerDrawerItemStyle = s.Of(
 		s.Width(s.Fill),
 		s.Padding(9, 10),
-		s.Gap(2),
-		s.Radius(8),
-		s.Background(s.RGBA(255, 255, 255, 0.04)),
+		s.Gap(3),
+		s.Radius(7),
+		s.Background(cSurface),
 	)
 
 	readerDrawerItemActiveStyle = s.Of(
 		readerDrawerItemStyle,
-		s.Background(s.Palette.Accent.Alpha(0.24)),
+		s.Background(cWASH),
 		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Accent.Alpha(0.55)),
+		s.BorderColor(cAccent),
 	)
 
 	readerLoadingToastStyle = s.Of(
 		s.Position(s.Absolute),
-		s.Top(68),
-		s.Left(16),
+		s.Top(18),
+		s.Left(18),
 		s.ZIndex(35),
 		s.Padding(6, 12),
 		s.Radius(8),
-		s.Background(s.RGBA(14, 15, 20, 0.85)),
+		s.Background(s.RGBA(17, 16, 14, 0.90)),
 		s.BorderWidth(1),
-		s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+		s.BorderColor(cLine),
 	)
 )

@@ -1,0 +1,5 @@
+/nanoyomi-mygo
+/nanoyomi-mygo-smoke
+/yomi-host/
+*.test
+*.out

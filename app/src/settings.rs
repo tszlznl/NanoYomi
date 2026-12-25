@@ -756,6 +756,20 @@ impl Render for Settings {
             "Space between side-by-side pages in double mode and between pages in vertical mode. Press G in the reader to cycle.",
             div().children(gap_chips),
         );
+        let zoom = prefs.reader_zoom.unwrap_or(1.);
+        let zoom_chips: Vec<_> = crate::reader::ZOOMS
+            .into_iter()
+            .map(|percent| {
+                let (store, value) = (self.store.clone(), percent as f32 / 100.);
+                small_button(("reader-zoom", percent as usize), format!("{percent}%"), zoom == value)
+                    .on_click(move |_, _, cx| store.update(cx, |s, cx| s.edit_prefs(cx, |p| p.reader_zoom = Some(value))))
+            })
+            .collect();
+        let default_zoom = row(
+            "Default zoom",
+            "How large pages open. Zooming in the reader is remembered for that series, and its zoom button or 0 goes back to this.",
+            div().children(zoom_chips),
+        );
         let full = self.store.read(cx).prefs().reader_fullscreen;
         let full_chip = |id: &'static str, label: &'static str, value: bool, store: Entity<Store>| {
             small_button(id, label, full == value).on_click(move |_, _, cx| store.update(cx, |s, cx| s.edit_prefs(cx, |p| p.reader_fullscreen = value)))
@@ -986,14 +1000,10 @@ impl Render for Settings {
         let heap_chips: Vec<_> = std::iter::once(heap_choice(("heap", 0), format!("Auto · {auto} MB"), None))
             .chain(crate::host::HEAP_CHOICES_MB.map(|mb| heap_choice(("heap", mb as usize), format!("{mb} MB"), Some(mb))))
             .collect();
-        let heap = div()
-            .w_full()
-            .py(u(14.))
-            .flex()
-            .items_center()
-            .gap_4()
-            .child(label("Extension memory", "How much memory extensions can use.").when(restart, |d| d.child(div().text_size(u(13.)).text_color(rgb(ACCENT_TEXT)).child("Restart Nano to apply"))))
-            .child(div().flex_none().flex().gap(u(6.)).children(heap_chips));
+        let heap = labelled_row(
+            label("Extension memory", "How much memory extensions can use.").when(restart, |d| d.child(div().text_size(u(13.)).text_color(rgb(ACCENT_TEXT)).child("Restart Nano to apply"))),
+            div().children(heap_chips),
+        );
 
         let data = self.store.read(cx);
         let (sync_label, sync_dot) = match &data.sync_status {
@@ -1152,7 +1162,7 @@ impl Render for Settings {
         let many = |rows: Vec<gpui::Div>| card(rows.into_iter().map(IntoElement::into_any_element).collect());
         let sections: Vec<gpui::Div> = match self.page {
             0 => {
-                let paged = [Some(reading), paged_mode.then_some(page_layout), (paged_mode && double).then_some(page_offset), Some(page_spacing)];
+                let paged = [Some(reading), paged_mode.then_some(page_layout), (paged_mode && double).then_some(page_offset), Some(page_spacing), Some(default_zoom)];
                 vec![
                     section("Pages", "", many(paged.into_iter().flatten().collect())),
                     section("Screen", "", one(fullscreen)),
@@ -1256,8 +1266,13 @@ fn label(title: impl Into<SharedString>, note: impl Into<SharedString>) -> gpui:
 }
 
 fn row(title: &'static str, note: impl Into<SharedString>, controls: gpui::Div) -> gpui::Div {
-    let text = label(title, note).min_w(u(240.));
-    div().w_full().py(u(14.)).flex().flex_wrap().items_center().gap_4().child(text).child(controls.flex_none().flex().gap(u(6.)))
+    labelled_row(label(title, note), controls)
+}
+
+/// Controls drop below the text, then wrap, when space is short.
+fn labelled_row(text: gpui::Div, controls: gpui::Div) -> gpui::Div {
+    let controls = controls.flex_none().max_w_full().flex().flex_wrap().gap(u(6.));
+    div().w_full().py(u(14.)).flex().flex_wrap().items_center().gap_4().child(text.min_w(u(240.))).child(controls)
 }
 
 /// A bordered box with a line between its rows.

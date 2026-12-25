@@ -11,7 +11,7 @@ import java.lang.reflect.InvocationHandler
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Android's WebView, backed by a hidden WebKit view in Nano. shouldInterceptRequest is never called. */
+/** Android's WebView, backed by a hidden WebKit view in Nano. */
 open class WebView(context: Context?) : ViewGroup(context) {
     internal val id: Int = WebViews.register(this)
     private val settings = WebSettings()
@@ -104,7 +104,11 @@ open class WebView(context: Context?) : ViewGroup(context) {
         WebViews.send("addInterface", id) { put("name", name) }
     }
 
-    open fun removeJavascriptInterface(name: String) { interfaces.remove(name) }
+    open fun removeJavascriptInterface(name: String) {
+        if (interfaces.remove(name) !== null) {
+            WebViews.send("removeInterface", id) { put("name", name) }
+        }
+    }
 
     /** Taps go to the page at the same spot, scaled from device pixels to CSS pixels. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -142,15 +146,26 @@ open class WebView(context: Context?) : ViewGroup(context) {
     internal fun addDocumentStartScript(script: String, rules: List<String>): Int {
         val scriptId = nextScript.getAndIncrement()
         WebViews.send("addScript", id) {
+            put("id", scriptId)
             put("script", script)
             put("rules", WebViews.json(rules))
         }
         return scriptId
     }
 
+    internal fun removeDocumentStartScript(scriptId: Int) {
+        WebViews.send("removeScript", id) { put("id", scriptId) }
+    }
+
     internal fun addMessageListener(name: String, rules: List<String>, handler: InvocationHandler) {
         listeners[name] = rules to handler
         WebViews.send("addListener", id) { put("name", name) }
+    }
+
+    internal fun removeMessageListener(name: String) {
+        if (listeners.remove(name) !== null) {
+            WebViews.send("removeListener", id) { put("name", name) }
+        }
     }
 
     internal fun onPageStarted(url: String) { this.url = url; client.onPageStarted(this, url, null) }

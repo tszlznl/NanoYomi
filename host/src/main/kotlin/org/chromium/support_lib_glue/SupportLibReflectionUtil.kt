@@ -20,16 +20,17 @@ object SupportLibReflectionUtil {
         when (m.name) {
             "addDocumentStartJavaScript" -> {
                 @Suppress("UNCHECKED_CAST")
-                view.addDocumentStartScript(args!![0] as String, (args[1] as Array<String>).toList())
-                // The desktop view can't remove scripts, so they stay for the view's life.
-                InvocationHandler { p, mm, a -> if (mm.name == "remove") null else common(p, mm.name, a) }
+                val scriptId = view.addDocumentStartScript(args!![0] as String, (args[1] as Array<String>).toList())
+                InvocationHandler { p, mm, a ->
+                    if (mm.name == "remove") { view.removeDocumentStartScript(scriptId); null } else common(p, mm.name, a)
+                }
             }
             "addWebMessageListener" -> {
                 @Suppress("UNCHECKED_CAST")
                 view.addMessageListener(args!![0] as String, (args[1] as Array<String>).toList(), args[2] as InvocationHandler)
                 null
             }
-            "removeWebMessageListener" -> null.also { view.listeners.remove(args!![0] as String) }
+            "removeWebMessageListener" -> null.also { view.removeMessageListener(args!![0] as String) }
             "setAudioMuted" -> null
             else -> common(proxy, m.name, args)
         }

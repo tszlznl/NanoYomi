@@ -3,7 +3,7 @@ package android.webkit;
 import java.io.InputStream;
 import java.util.Map;
 
-/** WebKit can't swap in responses for a page's requests, so these are built but never served. */
+/** Intercepted response served by the host to a page's shouldInterceptRequest caller. */
 public class WebResourceResponse {
     private String mimeType, encoding, reason;
     private int status = 200;

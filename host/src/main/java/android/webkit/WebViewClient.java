@@ -7,7 +7,7 @@ public class WebViewClient {
     public void onPageFinished(WebView view, String url) {}
     public void onLoadResource(WebView view, String url) {}
     public void onPageCommitVisible(WebView view, String url) {}
-    /** Never called on desktop, since WebKit can't answer a page's requests. */
+    /** Called for page fetch(), XHR, and JS-driven script/image/link loads; returned responses are served in place of the network request. */
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) { return shouldInterceptRequest(view, request.getUrl().toString()); }
     public WebResourceResponse shouldInterceptRequest(WebView view, String url) { return null; }
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return shouldOverrideUrlLoading(view, request.getUrl().toString()); }

@@ -61,17 +61,21 @@ NANOMYGO_DATA=/tmp/nanomygo-data \
 - **AniList 追踪**：在“设置”保存 AniList Token 后，漫画详情页点击 **“同步到 AniList”** 会按作品标题搜索绑定 AniList 条目（`mediaID` 缓存在本地 `settings` 表 `anilist_media_<系列ID>`），并把本地已完成章节进度推送到 AniList；已绑定作品在翻页阅读器读完一章或竖向滚到末页时会自动同步进度。
 - **Cloudflare 验证与 WebView**：遇到 `CloudflareChallengeException` 会弹出原生 WebView（先设好挑战要求的 User-Agent 再加载 URL），关闭窗口时将浏览器 Cookie 以 `Set-Cookie` 字符串形式回传给宿主 `HostCookieJar`。隐藏/展示型 `wv` 命令支持 `present`（无 URL 时复用或创建窗口并展示）、`unpresent`、`destroy`、`load`、`loadHtml`、`settings`、`stop`、`cookies` 与 `eval`（结果按 Android 约定回传 JSON 编码字符串至 `wvEvent: eval` 的 `value` 与 `cb`）。
 - **WebView 桥接边界（`internal/gui/webview_bridge.go`）**：
-  - 支持宿主发出的全部 `wv` 命令：`create`（按 `width`/`height` 初始化隐藏窗口）、`present`（无 URL 时复用或创建并展示）、`unpresent`（隐藏窗口不销毁 WebView）、`destroy`、`load`、`loadHtml`（`baseUrl`）、`settings`（`userAgent`、`images` 图片屏蔽内容规则）、`resize`、`stop`、`eval`（带 `cb` 回传 JSON 编码字符串 `value`）、`cookies`。
-  - 已实现 `addInterface` -> `wvEvent: call`（`name`/`method`/`args` 参数数组）、`addListener`（`WebMessageListener`）-> `wvEvent: message`（`name`/`data`/`origin`/`main`）。
-  - 已实现文档起始脚本 `addScript`（`PageOptions.PreloadScript` 在页面自身脚本之前于 document start 运行，按 Chromium 源规则 `rules` 匹配，并通过脚本唯一 ID 去重；运行中新增的接口/监听器/脚本也会注入当前已加载文档）。
-  - 已实现 `shouldInterceptRequest` 拦截：`window.fetch` 发起时向宿主发送 `wvEvent: request`（含 `id`/`url`/`method`/`main`），由宿主执行扩展的 `shouldInterceptRequest` 后通过 `eval` 回调 `window.__yomiIntercepted(id, response)`，用宿主返回的 `status`/`headers`/base64 `body` 构造 `Response` 或放行原请求。
+  - 支持宿主发出的全部 `wv` 命令：`create`（按 `width`/`height` 初始化隐藏窗口）、`present`（无 URL 时复用或创建并展示）、`unpresent`（隐藏窗口不销毁 WebView）、`destroy`（同时清理 Go 侧窗口与配置缓存）、`load`、`loadHtml`（`baseUrl`）、`settings`（`userAgent`、`images` 图片屏蔽内容规则）、`resize`、`stop`、`eval`（带 `cb` 回传 JSON 编码字符串 `value`）、`cookies`，以及移除命令 `removeInterface`、`removeListener`、`removeScript`（配套 `WebView.kt` 与 `WebViews.kt` 已补充对应宿主通知）。
+  - `load` 附加请求头（`loadUrl(url, additionalHttpHeaders)`）：Linux 下通过 purego 调用系统 `libwebkitgtk-6.0` 与 `libsoup-3.0`（`webkit_uri_request_new` -> `soup_message_headers_replace` -> `webkit_web_view_load_request`）将 `headers` 写入导航请求；调用失败时回退 `Page.LoadURL`。
+  - 接口、消息监听器与文档起始脚本：接口桥（`addInterface` -> `wvEvent: call`）与 `WebMessageListener`（`addListener` -> `wvEvent: message`，携带 `name`/`data`/`origin`/`main`）在 document start 预注入，也支持运行中动态注入；`removeInterface`/`removeListener` 仅在当前页面全局对象仍是本桥接层创建的实例时删除，不覆盖页面自己改写的同名全局属性，并在后续导航中保持移除状态；`addScript` 使用宿主分配的 `scriptId` 去重，`removeScript` 从配置与后续导航预注入列表中移除（已开始执行的脚本文本效果不回滚，与 Android `remove()` 语义一致）。
+  - `shouldInterceptRequest` 子资源拦截：向宿主发送 `wvEvent: request`（含 `id`/`url`/`method`/`main` 与请求头 `headers`），宿主执行扩展的 `shouldInterceptRequest` 后回传 `status`/`headers`/base64 `body`（或 `null` 放行）。当前覆盖：
+    - `window.fetch`：直接以返回数据构造 `Response`（支持 `status`、自定义响应头与二进制 body）；无拦截结果时回退原生 `fetch`。
+    - `XMLHttpRequest`：拦截命中时通过 `blob:` URL 重发原生 XHR 以保留 `onload`/`status`/`responseText`/`getResponseHeader` 行为；未命中时走原始 URL。
+    - JS 驱动的元素子资源：`<script src>`、`<img src>`、`<link href>` 的属性赋值与 `setAttribute('src'/'href', ...)` 均先经桥接询问，命中时改用带正确 MIME 的 `blob:` URL 加载并触发原生 `onload`（属性读取仍返回原始 URL），未命中时自动放行原 URL；宿主超时（20 秒）未回复时按放行处理。
+    - 跨源 `iframe` 内的拦截回调除递归直接调用外，还通过 `window.postMessage({__yomiInterceptAnswer: ...}, '*')` 跨域投递，接收端校验 `ev.data.__yomiInterceptAnswer` 后调用 `__yomiIntercepted`。
   - 页面事件回传：`pageStarted`、`pageFinished`、`gone`（`crashed` 布尔值）、`console`（级别字符串 `level`）、`presentClosed`（用户关闭展示窗口时触发，宿主据此取消 Dialog）。
   - 大数据通道：JS 桥消息经 base64 分块写入顶层页面 `console.log`（`iframe` 中的消息通过 `window.top.postMessage` 中继），Go 端乱序分块重组后派发给宿主。
   - 次级模拟操作：`touch`（Android action/x/y）在对应 CSS 坐标通过合成 DOM `PointerEvent`/`TouchEvent`/`MouseEvent`/`click` 模拟点击（非操作系统级原生多点触控注入）。
-  - **仍未覆盖的边界**：
-    1. `load` 命令携带的 `headers`（`loadUrl(url, additionalHttpHeaders)` 的附加 HTTP 请求头）：MyGo `Page.LoadURL` 不支持每次导航附加请求头，目前直接丢弃该 map 仅加载 URL。
-    2. `shouldInterceptRequest` 仅拦截 `fetch` 发起的请求：`<img>`、`script`、CSS 等子资源请求仍会由 WebKit 直接请求网络（宿主收到非 `fetch` 请求的事件时也会立即放行）。
-    3. `WebView.kt` 未暴露给宿主的 `removeJavascriptInterface`、销毁单个 `WebMessageListener` 等纯 JVM 本地移除不会通知桥接层；已注入页面的 `Proxy` 在当前文档生命周期内保留。
+  - **仍保留的边界**：
+    1. `shouldInterceptRequest` 覆盖 JS API（`fetch`/`XHR`）与 JS 动态设置的 `script/img/link` 属性；不拦截 HTML 解析器首次静态解析出的 `<script>`/`<img>` 标签、CSS `url(...)` 或 WebKit 内部发起的请求（本桥接层无法挂载原生 WebKit 网络层，Linux WebKitGTK 的 `webkit_web_view_load_request` 同样不经过 JS 钩子）。
+    2. 拦截命中后 `XMLHttpRequest` 的状态码由 `blob:` URL 重新加载决定（通常为 `200`），且原响应的自定义非 `Content-Type` 头经 `blob:` 导航后读取受限（`fetch` 路径不受此限，完整保留状态码与响应头）；脚本、图片、样式子资源的缓存与 Service Worker 行为由 WebKit 对 `blob:` URL 的策略决定。
+    3. 若扩展绕过 `WebView.kt` 直接通过 JNI 调用原生 WebKit 移除接口，桥接层无法感知；通过 `WebView.removeJavascriptInterface` / `removeWebMessageListener` 发起的移除已完整支持。
 
 ## 其它细节修复
 
@@ -89,7 +93,7 @@ go vet ./...
 go test -race -timeout=120s ./...
 ```
 
-两项可选的真实环境集成测试：
+真实环境集成测试（默认跳过，需有桌面显示会话与对应构建产物）：
 
 ```bash
 # 1) 真实 JVM 扩展宿主契约测试（Inspect key/pkg、字符串 source.id Load、数字 progress 下载回调、字符串 Cookie 列表）
@@ -97,8 +101,17 @@ NANO_E2E_HOST=/absolute/path/to/host/build/install/yomi-host/bin/yomi-host \
 NANO_E2E_JAR=/path/to/extension.jar \
 go test -run TestLiveHostContracts -v ./internal/host/
 
-# 2) 真实 MyGo WebView 端到端桥接测试（需要在有桌面显示会话的机器上运行；内部自动编译并在主 goroutine 拉起 MyGo 窗口）
-NANO_E2E_WEBVIEW=1 go test -run TestWebViewBridgeLive -v -timeout=120s ./internal/gui/
+# 2) 真实 MyGo WebView 桥接基础测试（在 main 线程拉起 MyGo 窗口，测试窗口与 eval 基础链路）
+NANO_E2E_WEBVIEW=1 go test -run '^TestWebViewBridgeLive$' -v -timeout=120s ./internal/gui/
+
+# 3) 全链路 WebView 集成测试：自动编译并拉起独立 JVM 子进程（运行真实 host 的 WebView.kt/WebViews.kt），
+#    验证 loadUrl 附加请求头、fetch/XHR/script/img/css/跨源 iframe 的 shouldInterceptRequest 拦截与放行、
+#    JS 接口与 WebMessageListener 双向调用、接口/监听器/文档起始脚本的实时移除与跨导航持久化、
+#    SupportLibReflectionUtil 胶水层（ScriptHandler.remove / removeWebMessageListener）与 destroy 清理。
+#    注意 Gradle 8.14.1 构建 host 需要 JDK 17-21（如 JAVA_HOME=/usr/lib/noir/lib/runtime）。
+JAVA_HOME=/path/to/jdk17-21 \
+NANO_E2E_WEBVIEW=1 \
+go test -run TestWebViewFullBridgeLive -v -timeout=180s ./internal/gui/
 ```
 
 ## 桌面界面页面与资源说明

@@ -87,6 +87,8 @@ func newWebViewBridge(wh webViewHost) *WebViewBridge {
 		viewConfig: make(map[int64]*viewWebConfig),
 		chunks:     make(map[string]*bridgeChunkGroup),
 	}
+	// Host-assigned script IDs start at 1; fallback synthetic IDs stay well above them.
+	b.nextScriptID.Store(1 << 30)
 	bridgeSchemeOnce.Do(func() {
 		_ = protocol.HandleFunc(bridgeConfigScheme, func(w http.ResponseWriter, r *http.Request) {
 			if cur := activeBridge.Load(); cur != nil {
@@ -285,16 +287,25 @@ func (b *WebViewBridge) HandleCommand(cmd host.WebViewCommand) {
 		if ok {
 			delete(b.windows, cmd.View)
 		}
+		delete(b.viewConfig, cmd.View)
 		b.mu.Unlock()
 		if ok && win != nil {
-			win.Close()
+			mygo.App.WhenReady(func() { win.Close() })
 		}
 
 	case "load":
+		var loadBody struct {
+			Headers map[string]string `json:"headers"`
+		}
+		_ = json.Unmarshal(cmd.Raw, &loadBody)
 		mygo.App.WhenReady(func() {
 			win := b.getOrCreateWindow(cmd, true)
 			if p := win.Page(); p != nil && cmd.URL != "" {
-				// Note: MyGo Page.LoadURL has no per-navigation extra HTTP header parameter.
+				if len(loadBody.Headers) > 0 {
+					if err := loadPageWithHeaders(p, cmd.URL, loadBody.Headers); err == nil {
+						return
+					}
+				}
 				_ = p.LoadURL(cmd.URL)
 			}
 		})
@@ -376,8 +387,33 @@ func (b *WebViewBridge) HandleCommand(cmd host.WebViewCommand) {
 		b.mu.Unlock()
 		b.runJSOnView(cmd.View, `(function(){`+installListenerJS+`; window.__yomiInstallListener(`+strconv.Quote(name)+`); })()`)
 
+	case "removeInterface":
+		name := stringField(cmd.Raw, "name")
+		if name == "" {
+			return
+		}
+		b.mu.Lock()
+		if cfg := b.viewConfig[cmd.View]; cfg != nil {
+			delete(cfg.Interfaces, name)
+		}
+		b.mu.Unlock()
+		b.runJSOnView(cmd.View, `(function(){`+installInterfaceJS+`; window.__yomiRemoveInterface(`+strconv.Quote(name)+`); })()`)
+
+	case "removeListener":
+		name := stringField(cmd.Raw, "name")
+		if name == "" {
+			return
+		}
+		b.mu.Lock()
+		if cfg := b.viewConfig[cmd.View]; cfg != nil {
+			delete(cfg.Listeners, name)
+		}
+		b.mu.Unlock()
+		b.runJSOnView(cmd.View, `(function(){`+installListenerJS+`; window.__yomiRemoveListener(`+strconv.Quote(name)+`); })()`)
+
 	case "addScript":
 		var body struct {
+			ID     int64    `json:"id"`
 			Script string   `json:"script"`
 			Rules  []string `json:"rules"`
 		}
@@ -385,13 +421,48 @@ func (b *WebViewBridge) HandleCommand(cmd host.WebViewCommand) {
 		if body.Script == "" {
 			return
 		}
-		sc := wvScript{ID: b.nextScriptID.Add(1), Script: body.Script, Rules: body.Rules}
+		id := body.ID
+		if id <= 0 {
+			id = b.nextScriptID.Add(1)
+		} else {
+			for {
+				cur := b.nextScriptID.Load()
+				if id <= cur || b.nextScriptID.CompareAndSwap(cur, id) {
+					break
+				}
+			}
+		}
+		sc := wvScript{ID: id, Script: body.Script, Rules: body.Rules}
 		b.mu.Lock()
 		cfg := b.ensureViewConfigLocked(cmd.View)
-		cfg.Scripts = append(cfg.Scripts, sc)
+		filtered := cfg.Scripts[:0]
+		for _, existing := range cfg.Scripts {
+			if existing.ID != sc.ID {
+				filtered = append(filtered, existing)
+			}
+		}
+		cfg.Scripts = append(filtered, sc)
 		b.mu.Unlock()
 		rawSc, _ := json.Marshal([]wvScript{sc})
 		b.runJSOnView(cmd.View, `(function(){`+installScriptHelperJS+`; window.__yomiInstallScripts(`+string(rawSc)+`); })()`)
+
+	case "removeScript":
+		id := int64(intField(cmd.Raw, "id"))
+		if id <= 0 {
+			return
+		}
+		b.mu.Lock()
+		if cfg := b.viewConfig[cmd.View]; cfg != nil {
+			kept := make([]wvScript, 0, len(cfg.Scripts))
+			for _, existing := range cfg.Scripts {
+				if existing.ID != id {
+					kept = append(kept, existing)
+				}
+			}
+			cfg.Scripts = kept
+		}
+		b.mu.Unlock()
+		b.runJSOnView(cmd.View, `(function(){`+installScriptHelperJS+`; window.__yomiRemoveScript(`+strconv.FormatInt(id, 10)+`); })()`)
 
 	case "stop":
 		mygo.App.WhenReady(func() {
@@ -610,15 +681,16 @@ func (b *WebViewBridge) decodeBridgePayload(viewID int64, b64 string) {
 		return
 	}
 	var msg struct {
-		T      string          `json:"t"`
-		Name   string          `json:"name"`
-		Method string          `json:"method"`
-		ID     string          `json:"id"`
-		Args   json.RawMessage `json:"args"`
-		Data   string          `json:"data"`
-		Origin string          `json:"origin"`
-		Main   bool            `json:"main"`
-		URL    string          `json:"url"`
+		T       string            `json:"t"`
+		Name    string            `json:"name"`
+		Method  string            `json:"method"`
+		ID      string            `json:"id"`
+		Args    json.RawMessage   `json:"args"`
+		Data    string            `json:"data"`
+		Origin  string            `json:"origin"`
+		Main    bool              `json:"main"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil || b.host == nil {
 		return
@@ -642,9 +714,13 @@ func (b *WebViewBridge) decodeBridgePayload(viewID int64, b64 string) {
 		if method == "" {
 			method = "GET"
 		}
-		_ = b.host.SendWebViewEvent("request", viewID, map[string]any{
+		extra := map[string]any{
 			"id": msg.ID, "url": msg.URL, "method": method, "main": msg.Main,
-		})
+		}
+		if len(msg.Headers) > 0 {
+			extra["headers"] = msg.Headers
+		}
+		_ = b.host.SendWebViewEvent("request", viewID, extra)
 	}
 }
 
@@ -722,9 +798,10 @@ func preloadScriptForView(viewID int64) string {
 }
 
 const installInterfaceJS = `
+window.__yomiOwnedIfaces = window.__yomiOwnedIfaces || {};
 window.__yomiInstallInterface = function(name) {
-  if (window[name]) return;
-  window[name] = new Proxy({}, {
+  if (window.__yomiOwnedIfaces[name] && window[name] === window.__yomiOwnedIfaces[name]) return;
+  var proxy = new Proxy({}, {
     get: function(_, prop) {
       if (typeof prop !== 'string') return undefined;
       if (prop === 'toString') return function() { return '[object Object]'; };
@@ -742,12 +819,26 @@ window.__yomiInstallInterface = function(name) {
       };
     }
   });
+  try {
+    window[name] = proxy;
+    window.__yomiOwnedIfaces[name] = proxy;
+  } catch (e) {}
+};
+window.__yomiRemoveInterface = function(name) {
+  try {
+    var owned = window.__yomiOwnedIfaces[name];
+    delete window.__yomiOwnedIfaces[name];
+    if (owned && window[name] === owned) {
+      try { delete window[name]; } catch (e) { window[name] = undefined; }
+    }
+  } catch (e) {}
 };
 `
 
 const installListenerJS = `
+window.__yomiOwnedListeners = window.__yomiOwnedListeners || {};
 window.__yomiInstallListener = function(name) {
-  if (window[name]) return;
+  if (window.__yomiOwnedListeners[name] && window[name] === window.__yomiOwnedListeners[name]) return;
   var obj = { onmessage: null, onmessageerror: null };
   obj.postMessage = function(data) {
     var text = (typeof data === 'string') ? data : JSON.stringify(data);
@@ -759,7 +850,19 @@ window.__yomiInstallListener = function(name) {
       main: (window === window.top)
     });
   };
-  window[name] = obj;
+  try {
+    window[name] = obj;
+    window.__yomiOwnedListeners[name] = obj;
+  } catch (e) {}
+};
+window.__yomiRemoveListener = function(name) {
+  try {
+    var owned = window.__yomiOwnedListeners[name];
+    delete window.__yomiOwnedListeners[name];
+    if (owned && window[name] === owned) {
+      try { delete window[name]; } catch (e) { window[name] = undefined; }
+    }
+  } catch (e) {}
 };
 `
 
@@ -788,22 +891,30 @@ window.__yomiMatchRules = function(url, rules) {
   }
   return false;
 };
+window.__yomiRemovedScripts = window.__yomiRemovedScripts || {};
 window.__yomiInstallScripts = function(list) {
   window.__yomiDoneScripts = window.__yomiDoneScripts || {};
   if (!Array.isArray(list)) return;
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
-    if (window.__yomiDoneScripts[s.id]) continue;
+    if (window.__yomiRemovedScripts[s.id] || window.__yomiDoneScripts[s.id]) continue;
     if (!window.__yomiMatchRules(location.href, s.rules)) continue;
     window.__yomiDoneScripts[s.id] = true;
     try { (0, eval)(s.script); } catch (e) { console.error('yomi addScript error:', e); }
   }
 };
+window.__yomiRemoveScript = function(id) {
+  window.__yomiRemovedScripts = window.__yomiRemovedScripts || {};
+  window.__yomiRemovedScripts[id] = true;
+  window.__yomiDoneScripts = window.__yomiDoneScripts || {};
+  window.__yomiDoneScripts[id] = true;
+};
 `
 
 // webViewPreloadJS runs at document start in every frame of WebView windows before page scripts.
 // It fetches the view's registered interfaces/listeners/scripts synchronously over the yomi-wv custom
-// scheme, installs them, and hooks window.fetch for shouldInterceptRequest round-trips.
+// scheme, installs them, and hooks fetch, XHR, and JS-driven script/img/link loads for
+// shouldInterceptRequest round-trips.
 var webViewPreloadJS = `
 (function() {
   if (window.__yomiBridgeInstalled) return;
@@ -819,13 +930,16 @@ var webViewPreloadJS = `
     }
   }
 
-  if (window === window.top) {
-    window.addEventListener('message', function(ev) {
-      if (ev.data && typeof ev.data.__yomiConsoleRelay === 'string') {
-        console.log(ev.data.__yomiConsoleRelay);
-      }
-    });
-  }
+  window.addEventListener('message', function(ev) {
+    if (!ev.data) return;
+    if (window === window.top && typeof ev.data.__yomiConsoleRelay === 'string') {
+      console.log(ev.data.__yomiConsoleRelay);
+    }
+    if (ev.data.__yomiInterceptAnswer) {
+      var p = ev.data.__yomiInterceptAnswer;
+      if (window.__yomiIntercepted) window.__yomiIntercepted(p.id, p.answer);
+    }
+  });
 
   window.__yomiSend = function(obj) {
     try {
@@ -877,17 +991,65 @@ var webViewPreloadJS = `
     });
   }
 
-  function askIntercept(url, method) {
+  function headersToObject(h) {
+    var out = {};
+    if (!h) return out;
+    try {
+      new Headers(h).forEach(function(v, k) { out[k] = v; });
+    } catch (e) {}
+    return out;
+  }
+
+  function bodyBytes(answer) {
+    if (!answer || !answer.body) return new Uint8Array(0);
+    try {
+      var bin = atob(answer.body);
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    } catch (e) { return new Uint8Array(0); }
+  }
+
+  function contentTypeOf(answer, fallback) {
+    if (answer && answer.headers) {
+      for (var k in answer.headers) {
+        if (Object.prototype.hasOwnProperty.call(answer.headers, k) && k.toLowerCase() === 'content-type') {
+          if (answer.headers[k]) return String(answer.headers[k]);
+        }
+      }
+    }
+    return fallback;
+  }
+
+  function makeBlobURL(answer, fallbackType) {
+    try {
+      var blob = new Blob([bodyBytes(answer)], { type: contentTypeOf(answer, fallbackType) });
+      return URL.createObjectURL(blob);
+    } catch (e) { return null; }
+  }
+
+  function isHttpURL(raw, base) {
+    if (!raw) return null;
+    try {
+      var u = new URL(raw, base || location.href);
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+    } catch (e) {}
+    return null;
+  }
+
+  function askIntercept(url, method, headers) {
     return new Promise(function(resolve) {
       var id = String(VIEW) + '-req-' + (++fetchSeq) + '-' + Math.floor(Math.random() * 1e9);
       var timer = setTimeout(function() {
         if (pendingFetch[id]) {
           delete pendingFetch[id];
-          resolve(null); // fail open to original fetch if host never answered
+          resolve(null); // fail open to native network if host never answered
         }
       }, 20000);
       pendingFetch[id] = { resolve: resolve, timer: timer };
-      window.__yomiSend({ t: 'request', id: id, url: url, method: method || 'GET', main: (window === window.top) });
+      var msg = { t: 'request', id: id, url: url, method: method || 'GET', main: (window === window.top) };
+      if (headers) msg.headers = headers;
+      window.__yomiSend(msg);
     });
   }
 
@@ -898,13 +1060,185 @@ var webViewPreloadJS = `
       try { u = new URL(rawURL, location.href); } catch (e) { return origFetch(input, init); }
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return origFetch(input, init);
       var method = (init && init.method) ? String(init.method).toUpperCase() : (input && input.method ? String(input.method).toUpperCase() : 'GET');
-      return askIntercept(u.href, method).then(function(answer) {
+      var hdrs = headersToObject((init && init.headers) || (input && input.headers));
+      return askIntercept(u.href, method, hdrs).then(function(answer) {
         if (answer == null) return origFetch(input, init);
         var resp = buildResponse(answer);
         return resp !== null ? resp : origFetch(input, init);
       }, function() { return origFetch(input, init); });
     };
   }
+
+  // ---- XHR interception: null answer continues native XHR; non-null serves a blob: URL ----
+  try {
+    var XHROpen = XMLHttpRequest.prototype.open;
+    var XHRSend = XMLHttpRequest.prototype.send;
+    var XHRSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+    var xhrState = new WeakMap();
+
+    XMLHttpRequest.prototype.open = function(method, url, async) {
+      var st = {
+        method: String(method || 'GET').toUpperCase(),
+        rawUrl: String(url),
+        args: Array.prototype.slice.call(arguments),
+        headers: {},
+        responseType: ''
+      };
+      xhrState.set(this, st);
+      XHROpen.apply(this, arguments);
+      try { st.responseType = this.responseType; } catch (e) {}
+    };
+    XMLHttpRequest.prototype.setRequestHeader = function(k, v) {
+      var st = xhrState.get(this);
+      if (st) {
+        var lk = String(k).toLowerCase();
+        st.headers[lk] = st.headers[lk] ? st.headers[lk] + ', ' + String(v) : String(v);
+      }
+      return XHRSetHeader.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function() {
+      var self = this;
+      var bodyArgs = Array.prototype.slice.call(arguments);
+      var st = xhrState.get(this);
+      var abs = st && isHttpURL(st.rawUrl, location.href);
+      if (!abs) return XHRSend.apply(this, bodyArgs);
+      askIntercept(abs, st.method, st.headers).then(function(answer) {
+        if (answer == null) { XHRSend.apply(self, bodyArgs); return; }
+        var blobURL = makeBlobURL(answer, 'application/octet-stream');
+        if (!blobURL) { XHRSend.apply(self, bodyArgs); return; }
+        var openArgs = st.args.slice();
+        openArgs[0] = 'GET';
+        openArgs[1] = blobURL;
+        if (openArgs.length < 3) openArgs.push(true);
+        try {
+          XHROpen.apply(self, openArgs);
+          if (st.responseType) { try { self.responseType = st.responseType; } catch (e) {} }
+          XHRSend.call(self);
+          self.addEventListener('loadend', function() { URL.revokeObjectURL(blobURL); }, { once: true });
+        } catch (e) {
+          URL.revokeObjectURL(blobURL);
+          try { XHROpen.apply(self, st.args); XHRSend.apply(self, bodyArgs); } catch (e2) {}
+        }
+      }, function() { XHRSend.apply(self, bodyArgs); });
+      return;
+    };
+  } catch (e) {}
+
+  // ---- JS-driven subresource elements (src/href setters and setAttribute) ----
+  var nativeSetAttribute = Element.prototype.setAttribute;
+  function lastSrcGet(map, nativeGet, el) {
+    var v = map.get(el);
+    return v !== undefined ? v : nativeGet.call(el);
+  }
+  function attachBlobRevoke(el, blobURL) {
+    var revoke = function() { URL.revokeObjectURL(blobURL); };
+    el.addEventListener('load', revoke, { once: true });
+    el.addEventListener('error', revoke, { once: true });
+  }
+
+  var scriptSrcDesc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'src');
+  var pendingScripts = new WeakMap();
+  var lastScriptSrc = new WeakMap();
+  function applyScriptSrc(el, value) {
+    if (!scriptSrcDesc || !scriptSrcDesc.set) return;
+    var abs = isHttpURL(value, document.baseURI || location.href);
+    if (!abs) { pendingScripts.delete(el); lastScriptSrc.delete(el); scriptSrcDesc.set.call(el, value); return; }
+    var token = {};
+    pendingScripts.set(el, { token: token, url: String(value) });
+    lastScriptSrc.set(el, abs);
+    askIntercept(abs, 'GET', {}).then(function(answer) {
+      var cur = pendingScripts.get(el);
+      if (!cur || cur.token !== token) return;
+      pendingScripts.delete(el);
+      var target = abs, blobURL = null;
+      if (answer != null) { blobURL = makeBlobURL(answer, 'text/javascript'); if (blobURL) target = blobURL; }
+      scriptSrcDesc.set.call(el, target);
+      if (blobURL) attachBlobRevoke(el, blobURL);
+    }, function() {
+      var cur = pendingScripts.get(el);
+      if (cur && cur.token === token) { pendingScripts.delete(el); scriptSrcDesc.set.call(el, abs); }
+    });
+  }
+  if (scriptSrcDesc && scriptSrcDesc.set && scriptSrcDesc.get) {
+    Object.defineProperty(HTMLScriptElement.prototype, 'src', {
+      configurable: true, enumerable: scriptSrcDesc.enumerable,
+      get: function() { var p = pendingScripts.get(this); return p ? p.url : lastSrcGet(lastScriptSrc, scriptSrcDesc.get, this); },
+      set: function(v) { applyScriptSrc(this, String(v)); }
+    });
+  }
+
+  var imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  var pendingImgs = new WeakMap();
+  var lastImgSrc = new WeakMap();
+  function applyImgSrc(el, value) {
+    if (!imgSrcDesc || !imgSrcDesc.set) return;
+    var abs = isHttpURL(value, document.baseURI || location.href);
+    if (!abs) { pendingImgs.delete(el); lastImgSrc.delete(el); imgSrcDesc.set.call(el, value); return; }
+    var token = {};
+    pendingImgs.set(el, { token: token, url: String(value) });
+    lastImgSrc.set(el, abs);
+    askIntercept(abs, 'GET', {}).then(function(answer) {
+      var cur = pendingImgs.get(el);
+      if (!cur || cur.token !== token) return;
+      pendingImgs.delete(el);
+      var target = abs, blobURL = null;
+      if (answer != null) { blobURL = makeBlobURL(answer, 'image/*'); if (blobURL) target = blobURL; }
+      imgSrcDesc.set.call(el, target);
+      if (blobURL) attachBlobRevoke(el, blobURL);
+    }, function() {
+      var cur = pendingImgs.get(el);
+      if (cur && cur.token === token) { pendingImgs.delete(el); imgSrcDesc.set.call(el, abs); }
+    });
+  }
+  if (imgSrcDesc && imgSrcDesc.set && imgSrcDesc.get) {
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true, enumerable: imgSrcDesc.enumerable,
+      get: function() { var p = pendingImgs.get(this); return p ? p.url : lastSrcGet(lastImgSrc, imgSrcDesc.get, this); },
+      set: function(v) { applyImgSrc(this, String(v)); }
+    });
+  }
+
+  var linkHrefDesc = Object.getOwnPropertyDescriptor(HTMLLinkElement.prototype, 'href');
+  var pendingLinks = new WeakMap();
+  var lastLinkHref = new WeakMap();
+  function applyLinkHref(el, value) {
+    if (!linkHrefDesc || !linkHrefDesc.set) return;
+    var abs = isHttpURL(value, document.baseURI || location.href);
+    if (!abs) { pendingLinks.delete(el); lastLinkHref.delete(el); linkHrefDesc.set.call(el, value); return; }
+    var token = {};
+    pendingLinks.set(el, { token: token, url: String(value) });
+    lastLinkHref.set(el, abs);
+    askIntercept(abs, 'GET', {}).then(function(answer) {
+      var cur = pendingLinks.get(el);
+      if (!cur || cur.token !== token) return;
+      pendingLinks.delete(el);
+      var target = abs, blobURL = null;
+      if (answer != null) { blobURL = makeBlobURL(answer, 'text/css'); if (blobURL) target = blobURL; }
+      linkHrefDesc.set.call(el, target);
+      if (blobURL) attachBlobRevoke(el, blobURL);
+    }, function() {
+      var cur = pendingLinks.get(el);
+      if (cur && cur.token === token) { pendingLinks.delete(el); linkHrefDesc.set.call(el, abs); }
+    });
+  }
+  if (linkHrefDesc && linkHrefDesc.set && linkHrefDesc.get) {
+    Object.defineProperty(HTMLLinkElement.prototype, 'href', {
+      configurable: true, enumerable: linkHrefDesc.enumerable,
+      get: function() { var p = pendingLinks.get(this); return p ? p.url : lastSrcGet(lastLinkHref, linkHrefDesc.get, this); },
+      set: function(v) { applyLinkHref(this, String(v)); }
+    });
+  }
+
+  Element.prototype.setAttribute = function(name, value) {
+    try {
+      var tag = this && this.tagName ? String(this.tagName).toLowerCase() : '';
+      var attr = String(name).toLowerCase();
+      if (tag === 'script' && attr === 'src' && scriptSrcDesc && scriptSrcDesc.set) { applyScriptSrc(this, String(value)); return; }
+      if (tag === 'img' && attr === 'src' && imgSrcDesc && imgSrcDesc.set) { applyImgSrc(this, String(value)); return; }
+      if (tag === 'link' && attr === 'href' && linkHrefDesc && linkHrefDesc.set) { applyLinkHref(this, String(value)); return; }
+    } catch (e) {}
+    return nativeSetAttribute.apply(this, arguments);
+  };
 
   // Pull current registered interfaces/listeners/scripts synchronously from the Go bridge.
   try {

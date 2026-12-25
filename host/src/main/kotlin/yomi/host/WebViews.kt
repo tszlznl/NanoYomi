@@ -100,6 +100,7 @@ object WebViews {
                 val url = s("url")
                 val method = s("method").ifEmpty { "GET" }
                 val isMain = msg["main"]?.jsonPrimitive?.booleanOrNull ?: false
+                val headers = (msg["headers"] as? JsonObject)?.mapValues { it.value.jsonPrimitive.contentOrNull.orEmpty() } ?: emptyMap()
                 javaBridge.execute {
                     if (v.destroyed) return@execute
                     val request = object : android.webkit.WebResourceRequest {
@@ -108,17 +109,19 @@ object WebViews {
                         override fun isRedirect() = false
                         override fun hasGesture() = false
                         override fun getMethod() = method
-                        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+                        override fun getRequestHeaders() = headers
                     }
                     val response = runCatching { v.getWebViewClient().shouldInterceptRequest(v, request) }
                         .onFailure { System.err.println("shouldInterceptRequest: $it") }
                         .getOrNull()
-                    // Only fetch() waits for an answer. Tell it to go ahead or use this response.
+                    // Waiting requests resolve __yomiIntercepted(id, answer) in whichever frame asked.
                     val id = msg["id"]?.jsonPrimitive?.content ?: return@execute
                     if (v.destroyed) return@execute
-                    // Offered to every frame, but only the one that asked has this id.
-                    val script = "(function deliver(w) { try { w.__yomiIntercepted && w.__yomiIntercepted(${JsonPrimitive(id)}, ${answer(response)}); } catch (e) {} " +
-                        "try { for (let i = 0; i < w.frames.length; i++) deliver(w.frames[i]); } catch (e) {} })(window)"
+                    // Direct call reaches same-origin frames; postMessage also crosses origin boundaries.
+                    val script = "(() => { const id = ${JsonPrimitive(id)}; const ans = ${answer(response)}; " +
+                        "(function deliver(w) { try { if (w.__yomiIntercepted) w.__yomiIntercepted(id, ans); } catch (e) {} " +
+                        "try { w.postMessage({ __yomiInterceptAnswer: { id: id, answer: ans } }, '*'); } catch (e) {} " +
+                        "try { for (let i = 0; i < w.frames.length; i++) deliver(w.frames[i]); } catch (e) {} })(window); })()"
                     send("eval", v.id) { put("script", script) }
                 }
             }

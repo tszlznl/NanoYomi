@@ -25,8 +25,8 @@ func TestAppViewHeadlessNavigation(t *testing.T) {
 
 	tt := ui.NewTester(app.View, 1200, 800)
 
-	if !tt.HasText("Library") || !tt.HasText("LIBRARY") {
-		t.Fatalf("expected initial library view, texts=%v", tt.Texts())
+	if !tt.HasText("Library") || !tt.HasText("Sort") {
+		t.Fatalf("expected initial library view with sort toolbar, texts=%v", tt.Texts())
 	}
 
 	for _, tab := range []string{"History", "Extensions", "Settings"} {
@@ -98,8 +98,8 @@ func TestCommercialReaderControlsAndDrawers(t *testing.T) {
 
 	tt := ui.NewTester(app.View, 1280, 800)
 
-	if !tt.HasText("Chapters") || !tt.HasText("Vertical") {
-		t.Fatalf("expected Nano bottom reader bar controls, texts=%v", tt.Texts())
+	if !tt.HasText("Chapters") || !tt.HasText("Webtoon") {
+		t.Fatalf("expected reader bottom bar controls, texts=%v", tt.Texts())
 	}
 
 	if err := tt.Click("Chapters"); err != nil {

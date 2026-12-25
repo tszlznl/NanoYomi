@@ -65,30 +65,25 @@ func (a *App) libraryView(c *ui.Context) {
 		return float64(done) / float64(len(rec.Chapters))
 	}
 
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
-		// Header row: LIBRARY + count mono + check button / refresh on right
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24, 32, 12, 32), s.Gap(14), s.Background(cBG))).Children(func() {
+		// Header row: Library + count mono + filter + refresh
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("LIBRARY")
-			monoDynamic(func() string { return fmtInt(len(a.Library.Get())) + " series" }, 11.5, cFaint)
+			headingText("Library")
+			monoDynamic(func() string { return fmtInt(len(a.Library.Get())) + " series" }, 12, cFaint)
 			ui.Spacer()
 			ui.Box().Style(s.Width(280)).Children(func() {
-				nanoTextInput(a.LibraryQuery, "Filter library...", nil).Style(s.Width(s.Fill))
+				nanoTextInput(a.LibraryQuery, "Filter titles...", nil).Style(s.Width(s.Fill))
 			})
-			pillButton(func() { a.refreshLibraryAsync(c) }, func() {
-				iconEl("refresh", 13, cText)
-				pillLabel("Refresh", cText)
-			})
+			iconSquareBtn("refresh", "Refresh library", func() { a.refreshLibraryAsync(c) })
 		})
 
 		// Filter & sort toolbar
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text("EVERYTHING").Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(cText), s.LetterSpacing(1))
-			ui.Box().Style(s.Width(12))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
 			smallPillLive("All", func() bool { return a.LibFilter.Get() == "all" }, func() { a.LibFilter.Set("all") })
-			smallPillLive("New", func() bool { return a.LibFilter.Get() == "new" }, func() { a.LibFilter.Set("new") })
-			smallPillLive("Done", func() bool { return a.LibFilter.Get() == "done" }, func() { a.LibFilter.Set("done") })
+			smallPillLive("Unread", func() bool { return a.LibFilter.Get() == "new" }, func() { a.LibFilter.Set("new") })
+			smallPillLive("Completed", func() bool { return a.LibFilter.Get() == "done" }, func() { a.LibFilter.Set("done") })
 			ui.Spacer()
-			monoLabel("Sort:", 11, cFaint)
+			ui.Text("Sort").Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted))
 			smallPillLive("Recent", func() bool { return a.LibSort.Get() == "last" }, func() { a.LibSort.Set("last") })
 			smallPillLive("Title", func() bool { return a.LibSort.Get() == "title" }, func() { a.LibSort.Set("title") })
 			smallPillLive("Unread", func() bool { return a.LibSort.Get() == "unread" }, func() { a.LibSort.Set("unread") })
@@ -100,15 +95,15 @@ func (a *App) libraryView(c *ui.Context) {
 
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(20), s.Padding(0, 0, 20, 0))).Children(func() {
-				// CONTINUE READING shelf (matches original library.rs section)
+				// Continue reading shelf
 				ui.Show(func() bool {
 					return len(continueShelf.Get()) > 0 && a.LibFilter.Get() == "all" && a.LibraryQuery.Get() == ""
 				}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-						ui.Text("CONTINUE READING").Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(cMuted), s.LetterSpacing(1.2))
-						ui.Row().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+						ui.Text("Continue reading").Style(sectionTitleStyle)
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(16)).Children(func() {
 							ui.For(continueShelf, func(h store.HistoryEntry) string { return fmt.Sprintf("%d:%s", h.SeriesID, h.ChapterURL) }, func(h store.HistoryEntry) {
-								ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+								ui.Box().Style(s.Width(164), s.NoShrink(true)).Children(func() {
 									title := h.Title
 									if m, ok := a.SeriesMeta.Peek()[h.SeriesID]; ok && m.Title != "" {
 										title = m.Title
@@ -132,8 +127,8 @@ func (a *App) libraryView(c *ui.Context) {
 				}, func() {
 					ui.Box().Style(
 						s.Width(s.Fill),
-						s.Columns(s.Repeat(5, s.Fr(1))),
-						s.GapX(18), s.GapY(22),
+						s.Columns(s.RepeatAutoFit(s.Fr(1).Min(158).Max(186))),
+						s.GapX(16), s.GapY(24),
 					).Children(func() {
 						ui.For(filtered, func(r store.SeriesRecord) int64 { return r.ID }, func(rec store.SeriesRecord) {
 							frac := fracFor(rec)

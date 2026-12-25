@@ -56,7 +56,7 @@ NANOMYGO_DATA=/tmp/nanomygo-data \
 ## 功能说明与已知边界
 
 - **离线阅读**：漫画详情页“下载 CBZ”保存到 `downloads/<系列>/<章节>.cbz`。进入阅读器时若该 CBZ 已存在，会优先离线解压并直接渲染（即使扩展宿主未连接也能阅读）。
-- **阅读器状态**：翻页/拖滑块异步加载带 `readerGen` 代次保护，旧请求晚返回不会覆盖新页或写入过期进度；解码位图缓存限制为最多 `maxCachedBitmaps`（32）张 LRU 淘汰。
+- **阅读器状态**：翻页/拖滑块异步加载带 `readerGen` 代次保护与可取消上下文（`readerCancel`），旧请求晚返回或已退出阅读器时不会覆盖新页或写入过期进度；解码位图缓存限制为最多 `maxCachedBitmaps`（64）张 LRU 淘汰（淘汰内存位图时保留磁盘文件路径映射，命中磁盘缓存直接本地解码）；Webtoon 模式使用 6 并发 worker 并行加载并按固定槽位原地更新，避免整列重挂载闪烁。
 - **条漫进度**：竖向模式不再在图片加载完时直接把整话标为已读，而是根据滚轮/触控板滚动偏移估算当前页并在页码变化时保存进度（按估算页高近似，非像素级精确滚动偏移恢复）。
 - **AniList 追踪**：在“设置”保存 AniList Token 后，漫画详情页点击 **“同步到 AniList”** 会按作品标题搜索绑定 AniList 条目（`mediaID` 缓存在本地 `settings` 表 `anilist_media_<系列ID>`），并把本地已完成章节进度推送到 AniList；已绑定作品在翻页阅读器读完一章或竖向滚到末页时会自动同步进度。
 - **Cloudflare 验证与 WebView**：遇到 `CloudflareChallengeException` 会弹出原生 WebView（先设好挑战要求的 User-Agent 再加载 URL），关闭窗口时将浏览器 Cookie 以 `Set-Cookie` 字符串形式回传给宿主 `HostCookieJar`。隐藏/展示型 `wv` 命令支持 `present`（无 URL 时复用或创建窗口并展示）、`unpresent`、`destroy`、`load`、`loadHtml`、`settings`、`stop`、`cookies` 与 `eval`（结果按 Android 约定回传 JSON 编码字符串至 `wvEvent: eval` 的 `value` 与 `cb`）。
@@ -116,5 +116,5 @@ go test -run TestWebViewFullBridgeLive -v -timeout=180s ./internal/gui/
 
 ## 桌面界面页面与资源说明
 
-- **页面路由**：左侧固定侧边栏（可折叠，窄窗口自动收起）与全局搜索（`Ctrl+K`）串起：书库 Library（`s`/Library 路由）、Updates 新着、History 履历、Downloaded 取得、Saved 保存/收藏、Extensions 扩展（INSTALLED / AVAILABLE 仓库列表与本地 `.jar` 导入、更新检查）、Settings 设定（常规、跟踪、备份、SyncYomi、数据目录等）、Browse 浏览（Popular / Latest / 搜索、来源筛选）、Manga 详情（封面、作者、状态、题材标签、章节列表、下载 CBZ、未读筛选、Mark all read、AniList 绑定同步、Migrate、Browser 打开）以及沉浸式 Manga Reader（RTL 右翻 / LTR 左翻 / Vertical 条漫、底栏章节跳转与缩放、键盘快捷键 `←`/`→` 翻页、`H` 隐藏工具栏、`Esc` 返回）。下载中的章节在列表项显示实时进度条。
+- **页面路由**：左侧可折叠侧边栏（窄窗口自动收起/收起标签，`Ctrl+\` 切换）与全局搜索（`Ctrl+K` 跳转 Browse 并聚焦搜索框）串起：Library（书库网格 + Continue reading 横向卡片）、Updates 更新、Browse 浏览（Popular / Latest / 搜索、来源切换）、History 历史、Downloaded 已下载、Offline files 本地 CBZ 文件管理（磁盘占用统计与清理）、Extensions 扩展（Extensions / Repos 标签、仓库添加与 `.jar` 导入）、Settings 设置（Reading / Appearance / Library / Downloads & storage / Accounts & sync / Advanced 六个分组），以及 Manga 详情（双栏头部、题材标签、Read now、筛选排序、按汉化组分组标签、章节列表、下载 CBZ、AniList 同步、Migrate 跨源迁移页、Browser 打开）和沉浸式 Manga Reader（RTL / LTR / Webtoon 模式切换、三区点击翻页、`ui.Overlay` 浮动底栏与左右抽屉、底角页码与快捷键提示、徽章开关；快捷键 `←`/`→`/`Space` 翻页、`H` 隐藏/显示工具栏、`C` 章节目录、`S` 阅读设置、`V` 切换竖向/右翻、`F` 全屏、`+`/`-`/`0` 缩放、`[`/`]` 切换章节、`Esc` 关闭抽屉或退出阅读器）。下载中的章节在列表项显示实时进度条。
 - **字体与图标资源**：`internal/gui/assets/fonts/` 内嵌 Big Shoulders Display 与 IBM Plex Sans/Mono（均遵循 SIL Open Font License 1.1，授权全文见 `assets/fonts/LICENSE-OFL.txt`）；`internal/gui/assets/icons/` 内 SVG 图标复用自 NanoYomi 原仓库（遵循本仓库根目录 Apache-2.0 LICENSE）。

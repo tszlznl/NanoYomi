@@ -109,7 +109,7 @@ func (b *WebViewBridge) OpenChallenge(ch host.ChallengeInfo, onSynced func(count
 	mygo.App.WhenReady(func() {
 		// Load after setting User-Agent so the challenge page sees the User-Agent its cf_clearance is bound to.
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:  "Cloudflare 验证 — 完成后关闭窗口即可同步 Cookie",
+			Title:  "Cloudflare verification — close this window to sync cookies",
 			Width:  980,
 			Height: 720,
 			URL:    "about:blank",

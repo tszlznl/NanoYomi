@@ -24,7 +24,7 @@ func (a *App) openMigrate(c *ui.Context, rec store.SeriesRecord) {
 
 	if a.Host == nil {
 		a.MigrateLoading.Set(false)
-		a.ErrorMsg.Set("扩展宿主未连接，无法搜索迁移目标源")
+		a.ErrorMsg.Set("Extension host is not running; cannot search migration targets.")
 		return
 	}
 
@@ -62,15 +62,19 @@ func (a *App) openMigrate(c *ui.Context, rec store.SeriesRecord) {
 func (a *App) migrateView() {
 	c := ui.Current()
 
-	ui.Column().Style(contentColStyle).Children(func() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24, 32), s.Gap(18), s.Background(cBG))).Children(func() {
 		ui.Row().Style(headerRowStyle).Children(func() {
-			ui.Button("返回详情").OnClick(func() {
+			pillButton(func() {
 				a.Route.Set(RouteManga)
+			}, func() {
+				iconEl("arrow-left", 14, cBody)
+				pillLabel("Back to series", cBody)
 			})
-			ui.Text(func() string {
-				return "跨源迁移 — " + a.ActiveSeries.Get().Title
-			}).Style(titleStyle)
 			ui.Spacer()
+		})
+		ui.Column().Style(s.Gap(6)).Children(func() {
+			headingText("Migrate source")
+			ui.Text("Cross-source migration — "+a.ActiveSeries.Get().Title).Style(s.Font(fontSans), s.FontSize(13), s.TextColor(cMuted), s.SingleLine(true))
 		})
 
 		ui.Show(func() bool { return a.ErrorMsg.Get() != "" }, func() {
@@ -78,25 +82,27 @@ func (a *App) migrateView() {
 		}, nil)
 
 		ui.Show(func() bool { return a.MigrateLoading.Get() }, func() {
-			ui.Text("正在其他已加载扩展源中搜索同名漫画...").Style(subtitleStyle)
+			ui.Text("Searching your other loaded sources for matching titles…").Style(subtitleStyle)
 		}, nil)
 
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(8))).Children(func() {
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(10))).Children(func() {
 				ui.Show(func() bool { return !a.MigrateLoading.Get() && len(a.MigrateResults.Get()) == 0 }, func() {
-					ui.Text("未在其他扩展源找到匹配项，请先在“扩展”中加载更多源。").Style(subtitleStyle)
+					ui.Text("No matches found in other sources. Try loading more extensions under Extensions.").Style(subtitleStyle)
 				}, func() {
 					ui.For(a.MigrateResults, func(mc MigrationCandidate) string {
 						return fmt.Sprintf("%d:%s", mc.Source.ID, mc.Manga.URL)
 					}, func(mc MigrationCandidate) {
-						ui.Row().Style(cardStyle).Children(func() {
-							ui.Column().Style(s.Of(s.Grow(1), s.Gap(2))).Children(func() {
-								ui.Text(mc.Manga.Title).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold)))
-								ui.Text(fmt.Sprintf("目标源: %s (%s) · %s", mc.Source.Name, mc.Source.Lang, mc.Manga.URL)).Style(subtitleStyle)
+						ui.Row().Style(s.Width(s.Fill), s.Padding(14, 16), s.Radius(10), s.Background(cSurface), s.BorderWidth(1), s.BorderColor(cBorder), s.Align(s.Center), s.Gap(16)).Children(func() {
+							ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									ui.Text(mc.Manga.Title).Style(s.Font(fontSans), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(cText), s.SingleLine(true))
+									ui.Text(fmt.Sprintf("%s (%s) · %s", mc.Source.Name, mc.Source.Lang, mc.Manga.URL)).Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted), s.SingleLine(true))
+								})
 							})
-							ui.PrimaryButton("迁移到此源").OnClick(func() {
+							pillButtonStyled(true, false, func() {
 								a.executeMigrationAsync(c, a.ActiveSeries.Peek(), mc)
-							})
+							}, func() { pillLabel("Migrate to this source", cOnAccent) })
 						})
 					})
 				})
@@ -164,7 +170,7 @@ func (a *App) executeMigrationAsync(c *ui.Context, oldRec store.SeriesRecord, ta
 			a.MigrateLoading.Set(false)
 			a.refreshLibraryAsync(c)
 			a.openSeries(c, migrated, RouteLibrary)
-			c.Toast("已迁移至 " + target.Source.Name)
+			c.Toast("Migrated to " + target.Source.Name)
 		})
 	}()
 }

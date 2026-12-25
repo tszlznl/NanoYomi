@@ -47,7 +47,7 @@ func (a *App) syncAniListManual(c *ui.Context) {
 		token = a.DB.GetSetting("anilist_token", "")
 	}
 	if token == "" {
-		c.Toast("请先在“设置”页填写并保存 AniList Token")
+		c.Toast("Save an AniList token in Settings -> Accounts & sync first")
 		return
 	}
 	rec := a.ActiveSeries.Peek()
@@ -65,24 +65,24 @@ func (a *App) syncAniListManual(c *ui.Context) {
 		if mediaID <= 0 {
 			results, err := client.Search(ctx, title)
 			if err != nil {
-				c.Post(func() { a.ErrorMsg.Set("AniList 搜索失败: " + err.Error()) })
+				c.Post(func() { a.ErrorMsg.Set("AniList search failed: " + err.Error()) })
 				return
 			}
 			if len(results) == 0 {
-				c.Post(func() { a.ErrorMsg.Set("AniList 未找到匹配作品: " + title) })
+				c.Post(func() { a.ErrorMsg.Set("AniList match not found: " + title) })
 				return
 			}
 			mediaID = results[0].RemoteID
 		}
 
 		if err := client.UpdateProgress(ctx, mediaID, targetProgress, 0); err != nil {
-			c.Post(func() { a.ErrorMsg.Set("AniList 同步失败: " + err.Error()) })
+			c.Post(func() { a.ErrorMsg.Set("AniList sync failed: " + err.Error()) })
 			return
 		}
 		_ = a.DB.SetSetting(anilistMediaKey(seriesID), strconv.FormatInt(mediaID, 10))
 		c.Post(func() {
-			a.StatusMsg.Set(fmt.Sprintf("AniList 已同步 %s → media %d (第 %d 话)", title, mediaID, targetProgress))
-			c.Toast("已同步阅读进度到 AniList")
+			a.StatusMsg.Set(fmt.Sprintf("AniList synced · ch. %d", targetProgress))
+			c.Toast("Progress synced to AniList: " + title)
 		})
 	}()
 }

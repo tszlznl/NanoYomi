@@ -26,16 +26,16 @@ func (a *App) browseView(c *ui.Context) {
 	})
 	ui.Column().Style(contentColStyle).Children(func() {
 		ui.Row().Style(headerRowStyle).Children(func() {
-			headingText("BROWSE")
-			monoDynamic(func() string {
+			headingText("Browse")
+			ui.Text(func() string {
 				id := a.SelectedSourceID.Get()
 				for _, s := range a.Sources.Get() {
 					if s.ID == id {
 						return s.Name
 					}
 				}
-				return "select a source"
-			}, 12, cFaint)
+				return "Select a source"
+			}).Style(s.Font(fontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(cMuted))
 			ui.Spacer()
 			smallPillLive("Popular", func() bool { return a.BrowseMode.Get() == "popular" }, func() {
 				a.BrowseMode.Set("popular")
@@ -51,9 +51,7 @@ func (a *App) browseView(c *ui.Context) {
 				a.BrowsePage.Set(1)
 				a.fetchBrowseAsync(c)
 			})
-			pillButton(func() { a.fetchBrowseAsync(c) }, func() {
-				iconEl("refresh", 13, cText)
-			})
+			iconSquareBtn("refresh", "Reload catalog", func() { a.fetchBrowseAsync(c) })
 		})
 
 		// Source selector pills row
@@ -75,18 +73,22 @@ func (a *App) browseView(c *ui.Context) {
 
 		// Search input row
 		ui.Row().Style(s.Of(s.Width(s.Fill), s.Gap(10), s.Align(s.Center))).Children(func() {
-			ui.Box().Style(s.Grow(1)).Children(func() {
-				nanoTextInput(a.BrowseQuery, "Search manga in this source...", func() {
-					a.BrowseMode.Set("search")
-					a.BrowsePage.Set(1)
-					a.fetchBrowseAsync(c)
-				}).Style(s.Width(s.Fill))
+			ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.DynamicOn(func() int { return a.SearchFocusNonce.Get() }, func(_ int) {
+					el := nanoTextInput(a.BrowseQuery, "Search titles in this source... (Enter to search)", func() {
+						a.BrowseMode.Set("search")
+						a.BrowsePage.Set(1)
+						a.fetchBrowseAsync(c)
+					}).Style(s.Width(s.Fill))
+					a.searchInputEl = &el
+				})
 			})
 			pillButtonStyled(true, false, func() {
 				a.BrowseMode.Set("search")
 				a.BrowsePage.Set(1)
 				a.fetchBrowseAsync(c)
 			}, func() {
+				iconEl("search", 13, cOnAccent)
 				pillLabel("Search", cOnAccent)
 			})
 		})
@@ -100,11 +102,13 @@ func (a *App) browseView(c *ui.Context) {
 
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(18), s.Padding(0, 0, 16, 0))).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(5, s.Fr(1))), s.GapX(18), s.GapY(20)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Columns(s.RepeatAutoFit(s.Fr(1).Min(158).Max(186))), s.GapX(16), s.GapY(24)).Children(func() {
 					ui.For(a.BrowseResults, func(m host.Manga) string { return m.URL }, func(m host.Manga) {
 						mCopy := m
-						a.coverCardCell(a.SelectedSourceID.Peek(), m.ThumbnailURL, m.Title, m.Author, "", 0, 0, nil, func() {
-							a.openBrowseManga(c, a.SelectedSourceID.Peek(), mCopy)
+						ui.DynamicOn(a.SelectedSourceID.Get, func(srcID int64) {
+							a.coverCardCell(srcID, mCopy.ThumbnailURL, mCopy.Title, mCopy.Author, "", 0, 0, nil, func() {
+								a.openBrowseManga(c, srcID, mCopy)
+							})
 						})
 					})
 				})
@@ -118,7 +122,7 @@ func (a *App) browseView(c *ui.Context) {
 			})
 		})
 
-		ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12))).Children(func() {
+		ui.Row().Style(s.Of(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(0, 0, 4, 0))).Children(func() {
 			pillButton(func() {
 				a.BrowsePage.Update(func(p int) int {
 					if p > 1 {
@@ -128,16 +132,23 @@ func (a *App) browseView(c *ui.Context) {
 				})
 				a.fetchBrowseAsync(c)
 			}, func() {
-				pillLabel("‹ Prev", cText)
+				iconEl("chevron-left", 13, cBody)
+				pillLabel("Previous", cBody)
 			})
-			monoDynamic(func() string { return fmt.Sprintf("Page %d", a.BrowsePage.Get()) }, 11.5, cFaint)
+			ui.Row().Style(
+				s.Height(34), s.Padding(0, 14), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
+				s.Background(cSurface), s.BorderWidth(1), s.BorderColor(cBorder),
+			).Children(func() {
+				monoDynamic(func() string { return fmt.Sprintf("Page %d", a.BrowsePage.Get()) }, 11.5, cMuted)
+			})
 			pillButton(func() {
 				if a.BrowseHasNext.Peek() {
 					a.BrowsePage.Update(func(p int) int { return p + 1 })
 					a.fetchBrowseAsync(c)
 				}
 			}, func() {
-				pillLabel("Next ›", cText)
+				pillLabel("Next", cBody)
+				iconEl("chevron-right", 13, cBody)
 			})
 		})
 	})

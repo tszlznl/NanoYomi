@@ -33,12 +33,12 @@ func main() {
 
 	app := gui.NewApp(paths, db, hostClient)
 	if hostClient == nil && err != nil {
-		app.ErrorMsg.Set("未能启动 JVM 扩展宿主，请先执行 `cd host && ./gradlew installDist` 或设置 NANO_HOST: " + err.Error())
+		app.ErrorMsg.Set("Failed to start the JVM extension host. Run `cd host && ./gradlew installDist` or set NANO_HOST: " + err.Error())
 	}
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:             "Nano",
+			Title:             "Nanoyomi",
 			Width:             1600,
 			Height:            1000,
 			TitleBarStyle:     mygo.TitleBarHidden,

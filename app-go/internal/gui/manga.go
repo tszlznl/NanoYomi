@@ -122,7 +122,7 @@ func (a *App) mangaView(c *ui.Context) {
 		return out
 	}, nil)
 
-	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(18, 36, 12, 36), s.Gap(16), s.Background(cBG))).Children(func() {
+	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 32, 12, 32), s.Gap(18), s.Background(cBG))).Children(func() {
 		// Top action bar
 		ui.Row().Style(headerRowStyle).Children(func() {
 			pillButton(func() {
@@ -132,21 +132,22 @@ func (a *App) mangaView(c *ui.Context) {
 				}
 				a.Route.Set(r)
 			}, func() {
-				pillLabel("‹ Back", cText)
+				iconEl("arrow-left", 14, cBody)
+				pillLabel("Back", cText)
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return a.ActiveSeries.Get().InLibrary }, func() {
 				pillButton(func() {
 					a.openMigrate(c, a.ActiveSeries.Peek())
-				}, func() { pillLabel("Migrate", cText) })
+				}, func() { pillLabel("Migrate", cBody) })
 			}, nil)
 			pillButton(func() { a.syncAniListManual(c) }, func() {
 				iconEl("tracker-anilist", 14, cAccentTxt)
-				pillLabel("AniList", cText)
+				pillLabel("AniList", cBody)
 			})
 			pillButton(func() { a.refreshSeriesAsync(c, a.ActiveSeries.Peek()) }, func() {
-				iconEl("refresh", 13, cText)
-				pillLabel("Refresh", cText)
+				iconEl("refresh", 13, cBody)
+				pillLabel("Refresh", cBody)
 			})
 			pillButton(func() {
 				rec := a.ActiveSeries.Peek()
@@ -165,14 +166,17 @@ func (a *App) mangaView(c *ui.Context) {
 						}
 					})
 				}()
-			}, func() { pillLabel("Browser", cText) })
+			}, func() {
+				iconEl("external", 13, cBody)
+				pillLabel("Open source", cBody)
+			})
 			ui.Dynamic(func() {
 				inLib := a.ActiveSeries.Get().InLibrary
-				lbl := "Add to Library"
+				lbl := "Add to library"
 				if inLib {
-					lbl = "In Library ✓"
+					lbl = "In library"
 				}
-				pillButtonStyled(false, inLib, func() {
+				pillButtonStyled(!inLib, inLib, func() {
 					rec := a.ActiveSeries.Peek()
 					next := !rec.InLibrary
 					id, err := a.DB.UpsertSeries(rec.SourceID, rec.Manga, rec.Chapters, &next)
@@ -185,14 +189,24 @@ func (a *App) mangaView(c *ui.Context) {
 					a.ActiveSeries.Set(rec)
 					a.refreshLibraryAsync(c)
 				}, func() {
-					pillLabel(lbl, pickCol(inLib, cOnSel, cText))
+					ic := "plus"
+					col := cOnAccent
+					if inLib {
+						ic = "check"
+						col = cAccentTxt
+					}
+					iconEl(ic, 13, col)
+					pillLabel(lbl, pickCol(inLib, cAccentTxt, cOnAccent))
 				})
 			})
 		})
 
 		// Hero section: cover + metadata
-		ui.Row().Style(s.Width(s.Fill), s.Gap(22), s.Align(s.Start)).Children(func() {
-			ui.Box().Style(s.Width(158), s.Height(216), s.Radius(6), s.Overflow(s.Clip), s.Background(cSurface), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(24), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(
+				s.Width(168), s.AspectRatio(2.0/3.0), s.Radius(10), s.Overflow(s.Clip),
+				s.Background(cSurface), s.BorderWidth(1), s.BorderColor(cBorder), s.NoShrink(true),
+			).Children(func() {
 				ui.Dynamic(func() {
 					rec := a.ActiveSeries.Get()
 					bm := a.coverSignal(rec.SourceID, rec.Manga.ThumbnailURL).Get()
@@ -200,50 +214,65 @@ func (a *App) mangaView(c *ui.Context) {
 						ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					} else {
 						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							iconEl("archive", 32, cLine)
+							iconEl("book-open", 32, cLine)
 						})
 					}
 				})
 			})
 
-			ui.Column().Style(s.Grow(1), s.Gap(8), s.Padding(2, 0, 0, 0)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(9), s.Padding(2, 0, 0, 0)).Children(func() {
 				ui.Text(func() string { return a.ActiveSeries.Get().Title }).Style(
-					s.Font(fontSans), s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(cText), s.MaxLines(2), s.LineHeight(1.25),
+					s.Font(fontSans), s.FontSize(21), s.FontWeight(s.Bold), s.TextColor(cText), s.MaxLines(2), s.LineHeight(1.28),
 				)
-				monoDynamic(func() string {
-					m := a.ActiveSeries.Get().Manga
-					author := m.Author
-					if author == "" {
-						author = m.Artist
-					}
-					status := map[int]string{1: "Ongoing", 2: "Completed"}[m.Status]
-					if status == "" {
-						status = "Unknown status"
-					}
-					if author != "" {
-						return author + "  ·  " + status
-					}
-					return status
-				}, 11.5, cMuted)
+				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+					ui.Text(func() string {
+						m := a.ActiveSeries.Get().Manga
+						author := m.Author
+						if author == "" {
+							author = m.Artist
+						}
+						if author == "" {
+							return "Unknown author"
+						}
+						return author
+					}).Style(s.Font(fontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(cMuted), s.SingleLine(true))
+					ui.Dynamic(func() {
+						st := map[int]string{1: "Ongoing", 2: "Completed"}[a.ActiveSeries.Get().Manga.Status]
+						if st == "" {
+							return
+						}
+						col := cOk
+						if st != "Completed" {
+							col = cAccentTxt
+						}
+						ui.Row().Style(
+							s.Height(22), s.Padding(0, 9), s.Radius(6),
+							s.Background(pickCol(st == "Completed", s.Color(s.RGBA(76, 195, 138, 0.10)), cWASH)),
+							s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Text(st).Style(s.Font(fontSans), s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(col))
+						})
+					})
+				})
 				ui.Text(func() string {
 					d := a.ActiveSeries.Get().Manga.Description
 					if d == "" {
-						return "No description."
+						return "No description available for this title."
 					}
 					return d
-				}).Style(s.Font(fontSans), s.FontSize(12.5), s.TextColor(cBody), s.LineHeight(1.45), s.MaxLines(4))
+				}).Style(s.Font(fontSans), s.FontSize(13), s.TextColor(cBody), s.LineHeight(1.5), s.MaxLines(3))
 
 				// Genre chips
 				ui.Dynamic(func() {
-					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 						genres := a.ActiveSeries.Get().Manga.Genre
 						if len(genres) > 14 {
 							genres = genres[:14]
 						}
 						for _, g := range genres {
 							ui.Row().Style(
-								s.Height(24), s.Padding(0, 10), s.Radius(999), s.BorderWidth(1), s.BorderColor(cRule),
-								s.Background(cSurface), s.Align(s.Center),
+								s.Height(24), s.Padding(0, 10), s.Radius(6), s.BorderWidth(1), s.BorderColor(cBorder),
+								s.Background(cField), s.Align(s.Center), s.NoShrink(true),
 							).Children(func() {
 								ui.Text(g).Style(s.Font(fontSans), s.FontSize(11), s.TextColor(cMuted), s.SingleLine(true))
 							})
@@ -262,7 +291,10 @@ func (a *App) mangaView(c *ui.Context) {
 						if ok {
 							a.openChapter(c, rec, ch)
 						}
-					}, func() { pillLabel("Resume reading", cOnAccent) })
+					}, func() {
+						iconEl("play", 12, cOnAccent)
+						pillLabel("Read now", cOnAccent)
+					})
 
 					pillButton(func() {
 						rec := a.ActiveSeries.Peek()
@@ -277,7 +309,7 @@ func (a *App) mangaView(c *ui.Context) {
 							a.refreshLibraryAsync(c)
 							c.Toast("Marked all chapters read")
 						}
-					}, func() { pillLabel("Mark all read", cText) })
+					}, func() { pillLabel("Mark all read", cBody) })
 				})
 			})
 		})
@@ -298,17 +330,15 @@ func (a *App) mangaView(c *ui.Context) {
 		}, nil)
 
 		// Chapter header & controls
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			monoDynamic(func() string {
-				n := len(visibleChapters.Get())
-				return fmt.Sprintf("CHAPTERS  ·  %d", n)
-			}, 11, cMuted)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Text("Chapters").Style(sectionTitleStyle)
+			monoDynamic(func() string { return fmtInt(len(visibleChapters.Get())) }, 11.5, cFaint)
 			ui.Spacer()
 			smallPillLive(func() string {
 				if a.DetailSortAsc.Get() {
-					return "Oldest first ↑"
+					return "Oldest first"
 				}
-				return "Newest first ↓"
+				return "Newest first"
 			}, func() bool { return a.DetailSortAsc.Get() }, func() {
 				a.DetailSortAsc.Update(func(v bool) bool { return !v })
 			})
@@ -346,85 +376,75 @@ func (a *App) mangaView(c *ui.Context) {
 
 		// Chapter list
 		ui.ScrollView().Style(scrollFillStyle).Children(func() {
-			ui.Column().Style(s.Of(s.Width(s.Fill), s.Padding(0, 0, 16, 0))).Children(func() {
+			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(2), s.Padding(0, 0, 20, 0))).Children(func() {
 				ui.For(visibleChapters, func(ch host.Chapter) string { return ch.URL }, func(ch host.Chapter) {
-					ui.Column().Style(s.Width(s.Fill)).Children(func() {
-						ui.Row().Style(
-							s.Width(s.Fill), s.Padding(10, 4), s.Align(s.Center), s.Gap(12),
-						).Children(func() {
-							ui.Column().Style(s.Grow(1), s.Gap(3), s.Cursor(s.CursorPointer)).OnClick(func() {
-								a.openChapter(c, a.ActiveSeries.Peek(), ch)
-							}).Children(func() {
-								ui.Text(ch.Name).Style(
-									s.Font(fontSans), s.FontSize(13.5), s.FontWeight(s.Medium), s.SingleLine(true),
-									s.TextColor(func() s.Color {
-										if a.ActiveProgress.Get()[ch.URL].Completed {
-											return cMuted
-										}
-										return cText
-									}),
-								)
-								ui.Text(func() string {
-									parts := make([]string, 0, 3)
-									if ch.Scanlator != "" {
-										parts = append(parts, ch.Scanlator)
-									}
-									if ch.DateUpload > 0 {
-										parts = append(parts, relativeAgo(ch.DateUpload))
-									}
-									prog := a.ActiveProgress.Get()[ch.URL]
-									if prog.Completed {
-										parts = append(parts, "Read")
-									} else if prog.PageIndex > 0 {
-										parts = append(parts, fmt.Sprintf("p.%d", prog.PageIndex+1))
-									}
-									if ch.ChapterNumber > 0 {
-										parts = append(parts, fmt.Sprintf("Ch. %.1f", ch.ChapterNumber))
-									}
-									return joinNonEmpty(parts, "  ·  ")
-								}).Style(s.Font(fontMono), s.FontSize(10.5), s.TextColor(cFaint), s.SingleLine(true))
-							})
-
-							// Download button / Downloaded indicator
-							ui.Dynamic(func() {
-								rec := a.ActiveSeries.Peek()
-								downloaded := a.DownloadedCBZs.Get()[cbzKey(rec.ID, ch.URL)] > 0
-								if !downloaded {
-									// Fallback path check (rec.ID might have been 0 on first fetch)
-									p := downloads.CBZPath(a.Paths.DownloadsDir, rec.Title, ch)
-									_ = p
+					ui.Row().Style(
+						s.Width(s.Fill), s.Height(56), s.Padding(0, 12), s.Radius(8), s.Align(s.Center), s.Gap(12),
+						s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
+					).OnClick(func() {
+						a.openChapter(c, a.ActiveSeries.Peek(), ch)
+					}).Children(func() {
+						ui.Box().Style(
+							s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+							s.Background(func() s.Color {
+								if a.ActiveProgress.Get()[ch.URL].Completed {
+									return s.RGBA(0, 0, 0, 0)
 								}
-								if downloaded {
-									smallPill("Downloaded", false, func() {
-										chCopy := ch
-										a.openChapter(c, a.ActiveSeries.Peek(), chCopy)
-									})
-								} else {
-									pillButton(func() {
-										a.downloadChapterAsync(c, a.ActiveSeries.Peek(), ch)
-									}, func() {
-										iconEl("download", 13, cBody)
-									})
+								return cAccent
+							}),
+						)
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Text(ch.Name).Style(
+								s.Font(fontSans), s.FontSize(13.5), s.FontWeight(s.Medium), s.SingleLine(true),
+								s.TextColor(func() s.Color {
+									if a.ActiveProgress.Get()[ch.URL].Completed {
+										return cMuted
+									}
+									return cText
+								}),
+							)
+							ui.Text(func() string {
+								parts := make([]string, 0, 3)
+								if ch.Scanlator != "" {
+									parts = append(parts, ch.Scanlator)
 								}
-							})
-
-							pillButton(func() {
-								a.openChapter(c, a.ActiveSeries.Peek(), ch)
-							}, func() { pillLabel("Read", cText) })
+								if ch.DateUpload > 0 {
+									parts = append(parts, relativeAgo(ch.DateUpload))
+								}
+								prog := a.ActiveProgress.Get()[ch.URL]
+								if prog.Completed {
+									parts = append(parts, "Read")
+								} else if prog.PageIndex > 0 {
+									parts = append(parts, fmt.Sprintf("Page %d", prog.PageIndex+1))
+								}
+								return joinNonEmpty(parts, "  ·  ")
+							}).Style(s.Font(fontMono), s.FontSize(10.5), s.TextColor(cFaint), s.SingleLine(true))
 						})
-						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(cRule))
+
+						ui.Dynamic(func() {
+							rec := a.ActiveSeries.Get()
+							downloaded := a.DownloadedCBZs.Get()[cbzKey(rec.ID, ch.URL)] > 0
+							if downloaded {
+								ui.Row().Style(
+									s.Height(32), s.Padding(0, 10), s.Radius(7), s.Gap(6), s.Align(s.Center),
+									s.Background(s.RGBA(76, 195, 138, 0.10)), s.Cursor(s.CursorPointer), s.NoShrink(true),
+								).Tooltip("Saved offline · click to read").Children(func() {
+									iconEl("check", 13, cOk)
+									ui.Text("Offline").Style(s.Font(fontSans), s.FontSize(11.5), s.FontWeight(s.Medium), s.TextColor(cOk))
+								})
+							} else {
+								iconSquareBtn("download", "Download chapter as CBZ", func() {
+									a.downloadChapterAsync(c, a.ActiveSeries.Peek(), ch)
+								})
+							}
+						})
+
+						iconEl("chevron-right", 15, cFaint)
 					})
 				})
 			})
 		})
 	})
-}
-
-func pickCol(cond bool, a, b s.Color) s.Color {
-	if cond {
-		return a
-	}
-	return b
 }
 
 func joinNonEmpty(parts []string, sep string) string {

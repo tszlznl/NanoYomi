@@ -83,14 +83,14 @@ func (a *App) extensionsView(c *ui.Context) {
 			s.Width(42), s.Height(42), s.Radius(8), s.Background(cSurface),
 			s.BorderWidth(1), s.BorderColor(cBorder), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		).Children(func() {
-			ui.Text(firstRuneString(name)).Style(s.Font(fontDisplay), s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(cAccentTxt))
+			ui.Text(firstRuneString(name)).Style(s.Font(fontSans), s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(cAccentTxt))
 		})
 	}
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
 		// Header: EXTENSIONS + counts + search + [Extensions | Repos] switch
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("EXTENSIONS")
+			headingText("Extensions")
 			monoDynamic(func() string {
 				availTotal := 0
 				for _, list := range a.AllRepoEntries.Get() {
@@ -164,16 +164,19 @@ func (a *App) extensionsView(c *ui.Context) {
 													})
 												})
 												pillButton(func() {
-													// Open first source belonging to this extension package in Browse if loaded.
+													// Open Browse and select this extension's source when loaded.
+													name := strings.ToLower(e.Name)
 													for _, src := range a.Sources.Peek() {
-														// Match source via package language or open Browse
-														_ = src
-														break
+														if strings.Contains(name, strings.ToLower(src.Name)) || strings.Contains(strings.ToLower(src.Name), name) {
+															a.SelectedSourceID.Set(src.ID)
+															a.BrowseMode.Set("popular")
+															a.BrowsePage.Set(1)
+															a.fetchBrowseAsync(c)
+															break
+														}
 													}
-													a.ExtensionsTab.Set("extensions")
-													a.SelectedSourceID.Set(0)
 													a.Route.Set(RouteBrowse)
-												}, func() { pillLabel("Settings", cBody) })
+												}, func() { pillLabel("Sources", cBody) })
 												pillButton(func() {
 													a.uninstallExtension(c, e)
 												}, func() { pillLabel("Remove", cBody) })
@@ -450,15 +453,15 @@ func (a *App) installExtensionFileAsync(c *ui.Context, jarPath string) {
 // Settings page: left vertical category rail + right card sections, matching original Nano Settings screenshot.
 func (a *App) settingsView(c *ui.Context) {
 	type settingItem struct {
-		id, kanji, label string
+		id, icon, label string
 	}
 	cats := []settingItem{
-		{"reading", "読書", "Reading"},
-		{"appearance", "外観", "Appearance"},
-		{"library", "書庫", "Library"},
-		{"downloads", "保存", "Downloads & storage"},
-		{"sync", "同期", "Accounts & sync"},
-		{"advanced", "詳細", "Advanced"},
+		{"reading", "book-open", "Reading"},
+		{"appearance", "layout", "Appearance"},
+		{"library", "library", "Library"},
+		{"downloads", "download", "Downloads & storage"},
+		{"sync", "refresh", "Accounts & sync"},
+		{"advanced", "sliders", "Advanced"},
 	}
 
 	setBoolSetting := func(key string, sig *ui.Signal[bool], v bool) {
@@ -493,7 +496,7 @@ func (a *App) settingsView(c *ui.Context) {
 	}
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(20), s.Background(cBG))).Children(func() {
-		headingText("SETTINGS")
+		headingText("Settings")
 
 		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Start)).Children(func() {
 			// Left category rail
@@ -502,23 +505,21 @@ func (a *App) settingsView(c *ui.Context) {
 					c := cat
 					ui.Dynamic(func() {
 						on := a.SettingsTab.Get() == c.id
-						bg := cBG
+						bg := s.Color(cPanelBG)
 						txtC := cBody
-						jaC := cFaint
+						iconC := cMuted
 						if on {
 							bg = cSurface
 							txtC = cText
-							jaC = cText
+							iconC = cAccentTxt
 						}
 						ui.Row().Style(
-							s.Width(s.Fill), s.Height(34), s.Padding(0, 12), s.Radius(7),
-							s.Align(s.Center), s.Gap(12), s.Background(bg),
+							s.Width(s.Fill), s.Height(36), s.Padding(0, 12), s.Radius(8),
+							s.Align(s.Center), s.Gap(10), s.Background(bg),
 							s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
 						).OnClick(func() { a.SettingsTab.Set(c.id) }).Children(func() {
-							ui.Box().Style(s.Width(24)).Children(func() {
-								ui.Text(c.kanji).Style(s.FontSize(11), s.TextColor(jaC), s.SingleLine(true))
-							})
-							ui.Text(c.label).Style(s.Font(fontSans), s.FontSize(12.5), s.TextColor(txtC), s.SingleLine(true))
+							iconEl(c.icon, 15, iconC)
+							ui.Text(c.label).Style(s.Font(fontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(txtC), s.SingleLine(true))
 						})
 					})
 				}

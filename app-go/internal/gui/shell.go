@@ -16,23 +16,51 @@ import (
 	"github.com/tszlznl/nanoyomi-mygo/internal/store"
 )
 
+func routeDisplayName(route string) string {
+	switch route {
+	case RouteLibrary:
+		return "Library"
+	case RouteUpdates:
+		return "Updates"
+	case RouteBrowse:
+		return "Browse"
+	case RouteHistory:
+		return "History"
+	case RouteSaved:
+		return "Downloaded"
+	case RouteDownloads:
+		return "Offline files"
+	case RouteExtensions:
+		return "Extensions"
+	case RouteSettings:
+		return "Settings"
+	case RouteMigrate:
+		return "Migrate source"
+	case RouteManga:
+		return "Series details"
+	default:
+		return "Library"
+	}
+}
+
 func (a *App) titlebarView() {
 	ui.Row().Style(
-		s.Width(s.Fill), s.Height(32),
+		s.Width(s.Fill), s.Height(34),
 		s.Align(s.Center), s.Justify(s.SpaceBetween),
-		s.Background(cBG), s.NoShrink(true),
+		s.Background(cSidebar), s.NoShrink(true),
 	).Children(func() {
-		// Left drag strip + Nano label (original Linux client titlebar).
 		ui.Row().Style(
-			s.Grow(1), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 12),
+			s.Grow(1), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 14),
 		).DragWindow().Children(func() {
-			ui.Text("Nano").Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted))
+			ui.Text(func() string { return "Nanoyomi  /  " + routeDisplayName(a.Route.Get()) }).Style(
+				s.Font(fontSans), s.FontSize(11.5), s.TextColor(cMuted), s.SingleLine(true),
+			)
 		})
 
 		ui.Row().Style(s.Height(s.Fill), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			wbtn := func(iconName string, fn func()) {
 				ui.Row().Style(
-					s.Width(46), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
+					s.Width(44), s.Height(34), s.Align(s.Center), s.Justify(s.Center),
 					s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
 				).OnClick(fn).Children(func() {
 					iconEl(iconName, 12, cMuted)
@@ -49,8 +77,8 @@ func (a *App) titlebarView() {
 				}
 			})
 			ui.Row().Style(
-				s.Width(46), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorPointer), s.Hover(s.Background(cAccent)),
+				s.Width(44), s.Height(34), s.Align(s.Center), s.Justify(s.Center),
+				s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Hex("#E5484D"))),
 			).OnClick(func() {
 				if w := mygo.CurrentWindow(); w != nil {
 					w.Close()
@@ -78,40 +106,30 @@ func (a *App) sidebarView(c *ui.Context) {
 		return true
 	})
 
-	sideItem := func(route, kanji, label string, onClick func()) {
+	sideItem := func(route, iconName, label string, onClick func()) {
 		ui.Dynamic(func() {
 			on := a.Route.Get() == route
 			isNarrow := narrow()
-			bg := cBG
+			iconCol := cMuted
 			txtCol := cBody
-			jaCol := cFaint
+			txtWeight := s.Medium
 			if on {
-				bg = cSurface
+				iconCol = cAccentTxt
 				txtCol = cText
-				jaCol = cText
+				txtWeight = s.Semibold
 			}
-			w := s.Grow(1)
-			if isNarrow {
-				w = s.Width(s.Fill)
-			}
-			_ = w
-			_ = bg
 			ui.Row().Style(
-				s.Width(s.Fill), s.Height(32), s.Padding(0, 10),
-				s.Align(s.Center), s.Gap(10),
-				s.Radius(7),
-				s.Background(bg),
+				s.Width(s.Fill), s.Height(36), s.Padding(0, 11),
+				s.Align(s.Center), s.Justify(func() s.Alignment { return pickJustify(isNarrow) }), s.Gap(11),
+				s.Radius(8),
+				s.Background(pickCol(on, cSurface, s.Color(s.RGBA(0, 0, 0, 0)))),
 				s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(cHover)),
 				s.NoShrink(true),
 			).OnClick(onClick).Children(func() {
-				ui.Box().Style(s.Width(24), s.NoShrink(true), s.Justify(s.Center)).Children(func() {
-					ui.Text(kanji).Style(s.FontSize(11), s.TextColor(jaCol), s.SingleLine(true))
-				})
+				iconEl(iconName, 16, iconCol)
 				ui.Show(func() bool { return !narrow() }, func() {
-					ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-						ui.Text(label).Style(s.Font(fontSans), s.FontSize(13), s.TextColor(txtCol), s.SingleLine(true))
-					})
+					ui.Text(label).Style(s.Font(fontSans), s.FontSize(13), s.FontWeight(txtWeight), s.TextColor(txtCol), s.SingleLine(true))
 				}, nil)
 			})
 		})
@@ -119,107 +137,126 @@ func (a *App) sidebarView(c *ui.Context) {
 
 	groupLabel := func(text string) {
 		ui.Show(func() bool { return !narrow() }, func() {
-			ui.Box().Style(s.Padding(12, 0, 4, 10), s.NoShrink(true)).Children(func() {
-				monoLabel(text, 10.5, cFaint)
+			ui.Box().Style(s.Padding(10, 10, 0, 8), s.NoShrink(true)).Children(func() {
+				ui.Text(text).Style(s.Font(fontSans), s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(cFaint), s.LetterSpacing(0.9))
 			})
 		}, nil)
 	}
 
-	// Render real sidebar with reactive width inside Dynamic so open/close re-lays-out cleanly.
 	ui.Dynamic(func() {
-		w := float32(232)
+		w := float32(244)
 		if narrow() {
-			w = 64
+			w = 68
 		}
 		ui.Column().Style(
-			s.Width(w), s.Height(s.Fill), s.Gap(18), s.Padding(18, 12, 14, 12),
-			s.Background(cBG), s.NoShrink(true), s.Overflow(s.Clip),
+			s.Width(w), s.Height(s.Fill), s.Gap(14), s.Padding(16, 12, 14, 12),
+			s.Background(cSidebar), s.NoShrink(true), s.Overflow(s.Clip),
 		).Children(func() {
-			// Brand
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.NoShrink(true)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-					ui.Text("読").Style(s.FontSize(22), s.FontWeight(s.Black), s.TextColor(cBar), s.SingleLine(true))
+			// Brand header: clean accent tile + wordmark + collapse toggle
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 2), s.NoShrink(true)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+					ui.Row().Style(
+						s.Width(30), s.Height(30), s.Radius(8), s.Background(cAccent),
+						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					).Children(func() {
+						iconEl("book-open", 17, cOnAccent)
+					})
 					ui.Show(func() bool { return !narrow() }, func() {
-						ui.Text("NANO").Style(s.Font(fontDisplay), s.FontSize(24), s.FontWeight(s.Black), s.TextColor(cText), s.SingleLine(true))
+						ui.Text("Nanoyomi").Style(s.Font(fontSans), s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(cText), s.LetterSpacing(-0.2), s.SingleLine(true))
 					}, nil)
 				})
-				ui.Box().Style(
+				ui.Row().Style(
 					s.Width(28), s.Height(28), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
 					s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
-				).OnClick(func() { a.SidebarOpen.Update(func(v bool) bool { return !v }) }).Children(func() {
-					iconEl("sidebar", 16, cFaint)
+				).OnClick(func() { a.SidebarOpen.Update(func(v bool) bool { return !v }) }).Tooltip("Toggle sidebar (Ctrl+\\)").Children(func() {
+					iconEl("sidebar", 15, cFaint)
 				})
 			})
 
-			// Search button box (matches original palette trigger)
+			// Search trigger -> opens Browse with autofocused search field
 			ui.Row().Style(
-				s.Width(s.Fill), s.Height(34), s.Padding(0, 10), s.Radius(8),
-				s.BorderWidth(1), s.BorderColor(cLine), s.Background(cField),
-				s.Align(s.Center), s.Gap(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
+				s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Radius(8),
+				s.BorderWidth(1), s.BorderColor(cBorder), s.Background(cField),
+				s.Align(s.Center), s.Justify(func() s.Alignment { return pickJustify(narrow()) }), s.Gap(9), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
 				s.NoShrink(true),
 			).OnClick(func() {
+				a.PrevRoute.Set(a.Route.Peek())
 				a.Route.Set(RouteBrowse)
-			}).Children(func() {
+				a.SearchFocusNonce.Update(func(v int) int { return v + 1 })
+				c.Post(func() {
+					if a.searchInputEl != nil {
+						a.searchInputEl.Focus()
+					}
+				})
+			}).Tooltip("Search catalog (Ctrl+K)").Children(func() {
 				iconEl("search", 14, cMuted)
 				ui.Show(func() bool { return !narrow() }, func() {
-					ui.Box().Style(s.Grow(1)).Children(func() {
-						ui.Text("Search").Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted))
-					})
-					ui.Row().Style(
-						s.Height(20), s.Padding(0, 5), s.Radius(4), s.BorderWidth(1), s.BorderColor(cLine),
-						s.Align(s.Center), s.Justify(s.Center),
-					).Children(func() {
-						monoLabel("Ctrl K", 10, cFaint)
+					ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+						ui.Text("Search catalog").Style(s.Font(fontSans), s.FontSize(12.5), s.TextColor(cMuted), s.SingleLine(true))
+						ui.Row().Style(
+							s.Height(20), s.Padding(0, 5), s.Radius(4), s.BorderWidth(1), s.BorderColor(cBorder),
+							s.Align(s.Center), s.Justify(s.Center), s.Background(cSurface),
+						).Children(func() {
+							monoLabel("Ctrl K", 9.5, cFaint)
+						})
 					})
 				}, nil)
 			})
 
-			// READING group
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.NoShrink(true)).Children(func() {
-				groupLabel("READING")
-				sideItem(RouteLibrary, "書庫", "Library", func() { a.Route.Set(RouteLibrary) })
-				sideItem(RouteUpdates, "新着", "Updates", func() { a.Route.Set(RouteUpdates) })
-				sideItem(RouteHistory, "履歴", "History", func() { a.Route.Set(RouteHistory) })
-				sideItem(RouteSaved, "取得", "Downloaded", func() {
-					a.refreshSeriesMetaAsync(c)
-					a.Route.Set(RouteSaved)
+			// Main reading & discovery navigation
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.NoShrink(true)).Children(func() {
+				sideItem(RouteLibrary, "library", "Library", func() { a.Route.Set(RouteLibrary) })
+				sideItem(RouteUpdates, "updates", "Updates", func() { a.Route.Set(RouteUpdates) })
+				sideItem(RouteBrowse, "compass", "Browse", func() {
+					a.PrevRoute.Set(a.Route.Peek())
+					a.Route.Set(RouteBrowse)
+					if a.SelectedSourceID.Peek() != 0 && len(a.BrowseResults.Peek()) == 0 {
+						a.fetchBrowseAsync(c)
+					}
 				})
+				sideItem(RouteHistory, "history", "History", func() { a.Route.Set(RouteHistory) })
 			})
 
-			// SOURCES list (fills middle)
+			// Sources list (fills middle)
 			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(2)).Children(func() {
 				groupLabel("SOURCES")
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Show(func() bool { return !narrow() && len(a.Sources.Get()) == 0 }, func() {
+							ui.Box().Style(s.Padding(4, 10)).Children(func() {
+								ui.Text("No sources yet").Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cFaint))
+							})
+						}, nil)
 						ui.For(sidebarSources, func(src host.SourceInfo) int64 { return src.ID }, func(src host.SourceInfo) {
 							isActiveSrc := func() bool { return a.SelectedSourceID.Get() == src.ID && a.Route.Get() == RouteBrowse }
 							ui.Row().Style(
-								s.Width(s.Fill), s.Height(32), s.Padding(0, 10),
-								s.Align(s.Center), s.Gap(9), s.Radius(7),
+								s.Width(s.Fill), s.Height(34), s.Padding(0, 10),
+								s.Align(s.Center), s.Justify(func() s.Alignment { return pickJustify(narrow()) }), s.Gap(10), s.Radius(8),
 								s.Background(func() s.Color {
 									if isActiveSrc() {
 										return cSurface
 									}
-									return cBG
+									return s.RGBA(0, 0, 0, 0)
 								}),
 								s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)), s.NoShrink(true),
 							).OnClick(func() {
 								a.SelectedSourceID.Set(src.ID)
 								a.BrowseMode.Set("popular")
 								a.BrowsePage.Set(1)
+								a.PrevRoute.Set(a.Route.Peek())
 								a.Route.Set(RouteBrowse)
 								a.fetchBrowseAsync(c)
 							}).Children(func() {
-								// Source monogram tile (16x16)
 								ui.Row().Style(
-									s.Width(18), s.Height(18), s.Radius(4), s.Background(cSurface),
+									s.Width(22), s.Height(22), s.Radius(6), s.Background(cSurface),
+									s.BorderWidth(1), s.BorderColor(cBorder),
 									s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 								).Children(func() {
-									ui.Text(firstRuneString(src.Name)).Style(s.Font(fontMono), s.FontSize(10), s.TextColor(cAccentTxt))
+									ui.Text(firstRuneString(src.Name)).Style(s.Font(fontSans), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(cAccentTxt))
 								})
 								ui.Show(func() bool { return !narrow() }, func() {
 									ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-										ui.Text(src.Name).Style(s.Font(fontSans), s.FontSize(12.5), s.SingleLine(true), s.TextColor(func() s.Color {
+										ui.Text(src.Name).Style(s.Font(fontSans), s.FontSize(12.5), s.FontWeight(s.Medium), s.SingleLine(true), s.TextColor(func() s.Color {
 											if isActiveSrc() {
 												return cText
 											}
@@ -233,40 +270,48 @@ func (a *App) sidebarView(c *ui.Context) {
 				})
 			})
 
-			// Bottom nav items
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.NoShrink(true)).Children(func() {
-				sideItem(RouteDownloads, "保存", "Downloads", func() {
+			// Bottom navigation
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3), s.NoShrink(true)).Children(func() {
+				sideItem(RouteSaved, "bookmark", "Downloaded", func() {
+					a.refreshSeriesMetaAsync(c)
+					a.Route.Set(RouteSaved)
+				})
+				sideItem(RouteDownloads, "folder", "Offline files", func() {
 					a.refreshSeriesMetaAsync(c)
 					a.Route.Set(RouteDownloads)
 				})
-				sideItem(RouteExtensions, "拡張", "Extensions", func() { a.Route.Set(RouteExtensions) })
-				sideItem(RouteSettings, "設定", "Settings", func() { a.Route.Set(RouteSettings) })
+				sideItem(RouteExtensions, "layers", "Extensions", func() { a.Route.Set(RouteExtensions) })
+				sideItem(RouteSettings, "sliders", "Settings", func() { a.Route.Set(RouteSettings) })
 			})
 
-			// Incognito toggle + sync status footer
+			// Incognito toggle + connection footer
 			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.NoShrink(true)).Children(func() {
-				ui.Row().Style(
-					s.Height(30), s.Padding(0, 10), s.Align(s.Center), s.Gap(10),
-					s.Radius(7), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
-				).OnClick(func() {
-					v := !a.Incognito.Peek()
-					a.Incognito.Set(v)
-					_ = a.DB.SetSetting("incognito", fmt.Sprint(v))
-				}).Children(func() {
-					ui.Dynamic(func() {
+				ui.Dynamic(func() {
+					inc := a.Incognito.Get()
+					ui.Row().Style(
+						s.Height(32), s.Padding(0, 10), s.Align(s.Center), s.Justify(func() s.Alignment { return pickJustify(narrow()) }), s.Gap(10),
+						s.Radius(8), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
+						s.Background(pickCol(inc, cWASH, s.Color(s.RGBA(0, 0, 0, 0)))),
+					).OnClick(func() {
+						v := !a.Incognito.Peek()
+						a.Incognito.Set(v)
+						_ = a.DB.SetSetting("incognito", fmt.Sprint(v))
+					}).Tooltip("Incognito mode — pause reading history").Children(func() {
 						ic := "eye"
-						if a.Incognito.Get() {
+						col := s.Color(cMuted)
+						if inc {
 							ic = "eye-off"
+							col = cAccentTxt
 						}
-						iconEl(ic, 15, cFaint)
+						iconEl(ic, 15, col)
+						ui.Show(func() bool { return !narrow() }, func() {
+							ui.Text("Incognito").Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(pickCol(inc, cAccentTxt, cMuted)))
+						}, nil)
 					})
-					ui.Show(func() bool { return !narrow() }, func() {
-						ui.Text("Incognito").Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted))
-					}, nil)
 				})
 				ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(cRule))
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(0, 10)).Children(func() {
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(cOk)).Style(s.NoShrink(true))
+				ui.Row().Style(s.Align(s.Center), s.Justify(func() s.Alignment { return pickJustify(narrow()) }), s.Gap(8), s.Padding(2, 10)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(cOk), s.NoShrink(true))
 					ui.Show(func() bool { return !narrow() }, func() {
 						ui.Text(a.SyncStatus).Style(s.Font(fontMono), s.FontSize(11), s.TextColor(cFaint), s.SingleLine(true))
 					}, nil)
@@ -274,6 +319,13 @@ func (a *App) sidebarView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func pickJustify(isNarrow bool) s.Alignment {
+	if isNarrow {
+		return s.Center
+	}
+	return s.Start
 }
 
 func firstRuneString(s string) string {
@@ -327,10 +379,14 @@ func relativeAgo(unixSec int64) string {
 	return time.Unix(unixSec, 0).Format("2006-01-02")
 }
 
-// coverBox renders a 3:4 cover with optional unread badge, progress bar, and top-right overlay.
-func (a *App) coverBox(sourceID int64, thumbURL string, height float32, unread int, frac float64, topRight func()) ui.Element {
+// coverBox renders a 2:3 (or caller-supplied width/height ratio) cover with unread badge and progress bar.
+func (a *App) coverBox(sourceID int64, thumbURL string, ratio float32, unread int, frac float64, topRight func()) ui.Element {
+	if ratio <= 0 {
+		ratio = 2.0 / 3.0
+	}
 	return ui.Box().Style(
-		s.Width(s.Fill), s.Height(height), s.Radius(5), s.Background(cSurface),
+		s.Width(s.Fill), s.AspectRatio(ratio), s.Radius(9), s.Background(cSurface),
+		s.BorderWidth(1), s.BorderColor(cBorder),
 		s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
 	).Children(func() {
 		ui.Dynamic(func() {
@@ -338,20 +394,20 @@ func (a *App) coverBox(sourceID int64, thumbURL string, height float32, unread i
 			if bm != nil {
 				ui.Image(bm).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 			} else {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					iconEl("archive", 28, cLine)
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Background(cSurface)).Children(func() {
+					iconEl("book-open", 32, cLine)
 				})
 			}
 		})
 
 		ui.Show(func() bool { return unread > 0 }, func() {
 			ui.Row().Style(
-				s.Position(s.Absolute), s.Top(7), s.Left(7),
-				s.Height(20), s.Padding(0, 6), s.Radius(4),
-				s.Background(s.RGBA(13, 12, 11, 0.88)),
+				s.Position(s.Absolute), s.Top(8), s.Left(8),
+				s.Height(21), s.Padding(0, 7), s.Radius(6),
+				s.Background(cAccent),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Text(fmt.Sprint(unread)).Style(s.Font(fontMono), s.FontSize(10.5), s.TextColor(cText))
+				ui.Text(fmt.Sprint(unread)).Style(s.Font(fontMono), s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(cOnAccent))
 			})
 		}, nil)
 
@@ -360,18 +416,21 @@ func (a *App) coverBox(sourceID int64, thumbURL string, height float32, unread i
 		}
 
 		if frac > 0.01 && frac < 0.995 {
-			ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(3), s.Background(s.RGBA(13, 12, 11, 0.6))).Children(func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(3), s.Background(s.RGBA(0, 0, 0, 0.5))).Children(func() {
 				ui.Box().Style(s.Width(s.Percent(float32(frac*100))), s.Height(s.Fill), s.Background(cBar))
 			})
 		}
 	})
 }
 
-// coverCardCell renders a cover + bold title + subtitle + optional mono meta line for 5-col grids.
+// coverCardCell renders a 2:3 cover + two-line title + subtitle + mono metadata line for cover grids.
 func (a *App) coverCardCell(sourceID int64, thumbURL, title, subtitle, meta string, unread int, frac float64, topRight func(), onClick func()) ui.Element {
-	return ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(6), s.Cursor(s.CursorPointer))).OnClick(onClick).Children(func() {
-		a.coverBox(sourceID, thumbURL, 226, unread, frac, topRight).OnClick(onClick)
-		ui.Text(title).Style(s.Font(fontSans), s.FontSize(12.5), s.FontWeight(s.Bold), s.TextColor(cText), s.SingleLine(true))
+	return ui.Column().Style(s.Of(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.Cursor(s.CursorPointer))).OnClick(onClick).Children(func() {
+		a.coverBox(sourceID, thumbURL, 2.0/3.0, unread, frac, topRight)
+		ui.Text(title).Style(
+			s.Font(fontSans), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(cText),
+			s.MaxLines(2), s.LineHeight(1.35), s.Height(35), s.Padding(2, 0, 0, 0),
+		)
 		if subtitle != "" {
 			ui.Text(subtitle).Style(s.Font(fontSans), s.FontSize(12), s.TextColor(cMuted), s.SingleLine(true))
 		}
@@ -398,7 +457,6 @@ func (a *App) scanDownloadedCBZMap(allSeries []store.SeriesRecord) map[string]in
 			}
 		}
 	}
-	// Also discover CBZ folders that belong to series on disk (in case chapters list was never refreshed).
 	entries, _ := os.ReadDir(a.Paths.DownloadsDir)
 	for _, e := range entries {
 		if !e.IsDir() {

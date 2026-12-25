@@ -36,11 +36,14 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.float
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
@@ -147,7 +150,7 @@ class Host {
                 val input = mangaFrom(req["manga"]!!.jsonObject)
                 val u = source().getMangaUpdate(
                     input,
-                    req["chapters"]?.jsonArray?.map { chapterFrom(it.jsonObject) } ?: emptyList(),
+                    (req["chapters"] as? JsonArray)?.map { chapterFrom(it.jsonObject) } ?: emptyList(),
                     req["needsDetails"]?.jsonPrimitive?.booleanOrNull ?: true,
                     req["needsChapters"]?.jsonPrimitive?.booleanOrNull ?: true,
                 )
@@ -216,7 +219,7 @@ class Host {
             }
             "setCookies" -> {
                 val url = str("url").toHttpUrl()
-                Injekt.get<NetworkHelper>().cookieJar.add(url, req["cookies"]!!.jsonArray.map { it.jsonPrimitive.content })
+                Injekt.get<NetworkHelper>().cookieJar.add(url, (req["cookies"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList())
                 JsonPrimitive(true)
             }
             // A browser with this user agent passed the challenge, so use it for the site from now on.
@@ -345,18 +348,18 @@ private fun mangaFrom(o: JsonObject) = SManga.create().apply {
     author = o.s("author")
     description = o.s("description")
     genre = o.s("genre")
-    status = o["status"]?.jsonPrimitive?.int ?: 0
+    status = (o["status"] as? JsonPrimitive)?.intOrNull ?: 0
     update_strategy = o.s("updateStrategy")?.let(UpdateStrategy::valueOf) ?: UpdateStrategy.ALWAYS_UPDATE
-    initialized = o["initialized"]?.jsonPrimitive?.boolean ?: false
+    initialized = (o["initialized"] as? JsonPrimitive)?.booleanOrNull ?: false
     (o["memo"] as? JsonObject)?.let { memo = it }
 }
 
 private fun chapterFrom(o: JsonObject) = SChapter.create().apply {
     url = o.s("url") ?: throw IllegalArgumentException("chapter.url")
     name = o.s("name") ?: ""
-    chapter_number = o["chapterNumber"]?.jsonPrimitive?.float ?: -1f
+    chapter_number = (o["chapterNumber"] as? JsonPrimitive)?.floatOrNull ?: -1f
     scanlator = o.s("scanlator")
-    date_upload = o["dateUpload"]?.jsonPrimitive?.long ?: 0
+    date_upload = (o["dateUpload"] as? JsonPrimitive)?.longOrNull ?: 0
     (o["memo"] as? JsonObject)?.let { memo = it }
 }
 

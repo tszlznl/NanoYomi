@@ -75,6 +75,8 @@ type App struct {
 	ExtShowNSFW      *ui.Signal[bool]
 	ExtCollapseInst  *ui.Signal[bool]
 	ExtCollapseAvl   *ui.Signal[bool]
+	SearchFocusNonce *ui.Signal[int]
+	searchInputEl    *ui.Element
 	LibFilter        *ui.Signal[string]
 	LibSort          *ui.Signal[string]
 	Incognito        *ui.Signal[bool]
@@ -162,14 +164,17 @@ type App struct {
 	backupBusy atomic.Bool
 
 	// readerGen guards async page loads against out-of-order completion.
-	readerGen atomic.Uint64
+	readerGen       atomic.Uint64
+	readerMu        sync.Mutex
+	readerCancel    context.CancelFunc
+	webtoonScrollEl *ui.Element
 	// webtoonScrollOffset accumulates vertical-mode scroll deltas to estimate current page.
 	webtoonScrollOffset float64
 	webtoonLastSavedIdx int
 }
 
-// maxCachedBitmaps caps decoded page bitmaps retained in memory (~32 full-page images).
-const maxCachedBitmaps = 32
+// maxCachedBitmaps caps decoded page bitmaps retained in memory so a full vertical chapter stays warm.
+const maxCachedBitmaps = 64
 
 // NewApp initializes reactive state and wires host WebView notifications.
 func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
@@ -207,12 +212,13 @@ func NewApp(paths config.Paths, db *store.DB, h *host.Client) *App {
 		WebView:           bridge,
 		Route:             ui.NewSignal(RouteLibrary),
 		PrevRoute:         ui.NewSignal(RouteLibrary),
-		StatusMsg:         ui.NewSignal("就绪"),
+		StatusMsg:         ui.NewSignal("Ready"),
 		ErrorMsg:          ui.NewSignal(""),
 		Library:           ui.NewSignalFunc([]store.SeriesRecord(nil), nil),
 		LibraryQuery:      ui.NewSignal(""),
 		History:           ui.NewSignalFunc([]store.HistoryEntry(nil), nil),
 		SidebarOpen:       ui.NewSignal(true),
+		SearchFocusNonce:  ui.NewSignal(0),
 		SettingsTab:       ui.NewSignal("reading"),
 		ExtensionsTab:     ui.NewSignal("extensions"),
 		ExtSearch:         ui.NewSignal(""),
@@ -394,10 +400,7 @@ func (a *App) View() {
 			a.ReaderDrawer.Set(DrawerNone)
 			return
 		}
-		if w := mygo.CurrentWindow(); w != nil {
-			w.SetFullScreen(false)
-		}
-		a.Route.Set(RouteManga)
+		a.closeReader()
 	})
 	ui.Shortcut(0, ui.KeyV, func() {
 		if a.Route.Peek() != RouteReader {
@@ -425,7 +428,14 @@ func (a *App) View() {
 		if a.Route.Peek() == RouteReader {
 			return
 		}
+		a.PrevRoute.Set(a.Route.Peek())
 		a.Route.Set(RouteBrowse)
+		a.SearchFocusNonce.Update(func(v int) int { return v + 1 })
+		c.Post(func() {
+			if a.searchInputEl != nil {
+				a.searchInputEl.Focus()
+			}
+		})
 	})
 	ui.Shortcut(ui.Ctrl, ui.KeyBackslash, func() {
 		if a.Route.Peek() != RouteReader {
@@ -687,7 +697,7 @@ func (a *App) HostRestart(c *ui.Context) {
 // runBackupTask runs fn in a background goroutine with a single-flight guard so UI threads never block.
 func (a *App) runBackupTask(c *ui.Context, busyLabel string, fn func() (string, error)) {
 	if !a.backupBusy.CompareAndSwap(false, true) {
-		a.ErrorMsg.Set("已有备份、导入或同步任务正在进行，请稍候")
+		a.ErrorMsg.Set("A backup, import, or sync task is already running. Please wait.")
 		return
 	}
 	a.ErrorMsg.Set("")
@@ -714,7 +724,7 @@ func (a *App) runBackupTask(c *ui.Context, busyLabel string, fn func() (string, 
 func (a *App) refreshLibraryAsync(c *ui.Context) {
 	go func() {
 		lib, err := a.DB.ListLibrary()
-		hist, _ := a.DB.ListHistory(50)
+		hist, _ := a.DB.ListHistory(300)
 		c.Post(func() {
 			if err != nil {
 				a.ErrorMsg.Set(err.Error())
@@ -733,15 +743,15 @@ func (a *App) handleError(c *ui.Context, err error) {
 	var cfErr *host.CloudflareChallengeError
 	if errors.As(err, &cfErr) {
 		c.Post(func() {
-			a.ErrorMsg.Set("触发 Cloudflare 验证，已在内置 WebView 打开验证页；通过后关闭窗口将自动同步 Cookie")
+			a.ErrorMsg.Set("Cloudflare verification required. Complete it in the WebView window, then close it to sync cookies.")
 			a.WebView.OpenChallenge(cfErr.Challenge, func(count int, syncErr error) {
 				c.Post(func() {
 					if syncErr != nil {
-						a.ErrorMsg.Set("同步 Cookie 失败: " + syncErr.Error())
+						a.ErrorMsg.Set("Cookie sync failed: " + syncErr.Error())
 						return
 					}
 					a.ErrorMsg.Set("")
-					c.Toast(fmt.Sprintf("已同步 %d 条 Cookie 至扩展宿主，请重试当前操作", count))
+					c.Toast(fmt.Sprintf("Synced %d cookies to extension host. Please retry.", count))
 				})
 			})
 		})
@@ -799,10 +809,7 @@ func (a *App) evictBitmapsLocked() {
 		victim := a.bmLRU[0]
 		a.bmLRU = a.bmLRU[1:]
 		delete(a.bitmaps, victim)
-		for cacheKey, cachedPath := range a.pageFiles {
-			if cachedPath == victim {
-				delete(a.pageFiles, cacheKey)
-			}
-		}
+		// Keep pageFiles (tiny string paths to already-downloaded files) so cache hits
+		// reload from local disk instead of re-fetching from the host.
 	}
 }

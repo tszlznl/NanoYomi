@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -20,6 +21,7 @@ type coverCache struct {
 	lru     []string
 	loaded  map[string]bool
 	pending map[string]bool
+	sem     chan struct{}
 	dir     string
 	post    func(func())
 }
@@ -32,6 +34,7 @@ func (a *App) initCoverCache() {
 		bitmaps: make(map[string]*ui.Bitmap),
 		loaded:  make(map[string]bool),
 		pending: make(map[string]bool),
+		sem:     make(chan struct{}, 4),
 		dir:     dir,
 	}
 }
@@ -100,10 +103,14 @@ func (a *App) loadCoverAsync(sourceID int64, url string, sig *ui.Signal[*ui.Bitm
 		}
 		apply := func() {
 			cc.mu.Lock()
-			cc.loaded[url] = true
+			if bm != nil {
+				cc.loaded[url] = true
+			}
 			cc.pending[url] = false
 			cc.mu.Unlock()
-			sig.Set(bm)
+			if bm != nil {
+				sig.Set(bm)
+			}
 		}
 		if cc.post != nil {
 			cc.post(apply)
@@ -127,23 +134,25 @@ func (a *App) loadCoverAsync(sourceID int64, url string, sig *ui.Signal[*ui.Bitm
 		finish(nil)
 		return
 	}
-	tmpPath, err := a.Host.Download(context.Background(), sourceID, nil, url, nil)
-	if err != nil {
-		finish(nil)
-		return
+	var data []byte
+	for attempt := 0; attempt < 3; attempt++ {
+		cc.sem <- struct{}{}
+		tmpPath, err := a.Host.Download(context.Background(), sourceID, nil, url, nil)
+		<-cc.sem
+		if err == nil {
+			defer func() { _ = os.Remove(tmpPath) }()
+			data, err = os.ReadFile(tmpPath)
+			if err == nil && len(data) > 0 {
+				if bm, derr := ui.DecodeBitmap(data); derr == nil {
+					_ = os.WriteFile(diskPath, data, 0o644)
+					finish(bm)
+					return
+				}
+			}
+		}
+		if attempt < 2 {
+			time.Sleep(time.Duration(300*(attempt+1)) * time.Millisecond)
+		}
 	}
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	data, err := os.ReadFile(tmpPath)
-	if err != nil || len(data) == 0 {
-		finish(nil)
-		return
-	}
-	bm, err := ui.DecodeBitmap(data)
-	if err != nil {
-		finish(nil)
-		return
-	}
-	_ = os.WriteFile(diskPath, data, 0o644)
-	finish(bm)
+	finish(nil)
 }

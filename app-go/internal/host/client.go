@@ -335,6 +335,9 @@ func (c *Client) Search(ctx context.Context, sourceID int64, page int, query str
 
 func (c *Client) Update(ctx context.Context, sourceID int64, manga Manga, chapters []Chapter, needsDetails, needsChapters bool) (UpdateResult, error) {
 	var res UpdateResult
+	if chapters == nil {
+		chapters = []Chapter{}
+	}
 	err := c.call(ctx, "update", map[string]any{
 		"source":        sourceID,
 		"manga":         manga,
@@ -415,6 +418,9 @@ func (c *Client) Download(ctx context.Context, sourceID int64, page *Page, rawUR
 
 // SetCookies passes Set-Cookie header strings (e.g. "name=value; Path=/; HttpOnly") to Main.kt's HostCookieJar.
 func (c *Client) SetCookies(ctx context.Context, targetURL string, cookies []string) error {
+	if cookies == nil {
+		cookies = []string{}
+	}
 	return c.call(ctx, "setCookies", map[string]any{
 		"url":     targetURL,
 		"cookies": cookies,

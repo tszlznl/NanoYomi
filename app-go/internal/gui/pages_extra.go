@@ -32,7 +32,7 @@ func (a *App) historyView(c *ui.Context) {
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("HISTORY")
+			headingText("History")
 			monoDynamic(func() string { return fmtInt(len(cards.Get())) + " series" }, 11.5, cFaint)
 			ui.Spacer()
 			pillButton(func() {
@@ -59,7 +59,7 @@ func (a *App) historyView(c *ui.Context) {
 					})
 				}, func() {
 					ui.Box().Style(
-						s.Width(s.Fill), s.Columns(s.Repeat(5, s.Fr(1))), s.GapX(20), s.GapY(26),
+						s.Width(s.Fill), s.Columns(s.RepeatAutoFit(s.Fr(1).Min(158).Max(186))), s.GapX(16), s.GapY(24),
 					).Children(func() {
 						ui.For(cards, func(h store.HistoryEntry) string { return fmt.Sprintf("%d:%s", h.SeriesID, h.ChapterURL) }, func(h store.HistoryEntry) {
 							meta := a.SeriesMeta.Peek()[h.SeriesID]
@@ -189,7 +189,7 @@ func (a *App) updatesView(c *ui.Context) {
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("UPDATES")
+			headingText("Updates")
 			monoDynamic(func() string { return fmtInt(len(filtered.Get())) + " series" }, 11.5, cFaint)
 			ui.Spacer()
 			pillButton(func() { a.checkLibraryUpdatesAsync(c) }, func() {
@@ -200,8 +200,8 @@ func (a *App) updatesView(c *ui.Context) {
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			smallPillLive("All", func() bool { return a.LibFilter.Get() == "all" }, func() { a.LibFilter.Set("all") })
-			smallPillLive("New", func() bool { return a.LibFilter.Get() == "new" }, func() { a.LibFilter.Set("new") })
-			smallPillLive("Done", func() bool { return a.LibFilter.Get() == "done" }, func() { a.LibFilter.Set("done") })
+			smallPillLive("Unread", func() bool { return a.LibFilter.Get() == "new" }, func() { a.LibFilter.Set("new") })
+			smallPillLive("Completed", func() bool { return a.LibFilter.Get() == "done" }, func() { a.LibFilter.Set("done") })
 			ui.Spacer()
 			ui.Box().Style(s.Width(260)).Children(func() {
 				nanoTextInput(a.LibraryQuery, "Filter library...", nil).Style(s.Width(s.Fill))
@@ -216,10 +216,10 @@ func (a *App) updatesView(c *ui.Context) {
 			ui.Column().Style(s.Of(s.Width(s.Fill), s.Gap(24), s.Padding(0, 0, 20, 0))).Children(func() {
 				ui.Show(func() bool { return len(shelf.Get()) > 0 }, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-						ui.Text("CONTINUE READING").Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(cMuted), s.LetterSpacing(1.2))
-						ui.Row().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+						ui.Text("Continue reading").Style(sectionTitleStyle)
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(16)).Children(func() {
 							ui.For(shelf, func(h store.HistoryEntry) string { return fmt.Sprintf("%d:%s", h.SeriesID, h.ChapterURL) }, func(h store.HistoryEntry) {
-								ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+								ui.Box().Style(s.Width(164), s.NoShrink(true)).Children(func() {
 									meta := a.SeriesMeta.Get()[h.SeriesID]
 									title := meta.Title
 									if title == "" {
@@ -235,8 +235,8 @@ func (a *App) updatesView(c *ui.Context) {
 				}, nil)
 
 				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-					ui.Text("EVERYTHING").Style(s.Font(fontSans), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(cMuted), s.LetterSpacing(1.2))
-					ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(5, s.Fr(1))), s.GapX(18), s.GapY(22)).Children(func() {
+					ui.Text("Library series").Style(sectionTitleStyle)
+					ui.Box().Style(s.Width(s.Fill), s.Columns(s.RepeatAutoFit(s.Fr(1).Min(158).Max(186))), s.GapX(16), s.GapY(24)).Children(func() {
 						ui.For(filtered, func(r store.SeriesRecord) int64 { return r.ID }, func(rec store.SeriesRecord) {
 							frac := 0.0
 							if len(rec.Chapters) > 0 {
@@ -324,7 +324,7 @@ func (a *App) savedView(c *ui.Context) {
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("DOWNLOADED")
+			headingText("Downloaded")
 			monoDynamic(func() string { return fmtInt(len(downloadedRecs.Get())) + " series" }, 11.5, cFaint)
 			ui.Spacer()
 			pillButton(func() { a.refreshSeriesMetaAsync(c) }, func() {
@@ -340,7 +340,7 @@ func (a *App) savedView(c *ui.Context) {
 						ui.Text("Open a manga's chapter list and press the download button to save an offline .cbz.").Style(subtitleStyle)
 					})
 				}, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(5, s.Fr(1))), s.GapX(18), s.GapY(22)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Columns(s.RepeatAutoFit(s.Fr(1).Min(158).Max(186))), s.GapX(16), s.GapY(24)).Children(func() {
 						ui.For(downloadedRecs, func(r store.SeriesRecord) int64 { return r.ID }, func(rec store.SeriesRecord) {
 							n := 0
 							for _, ch := range rec.Chapters {
@@ -392,7 +392,7 @@ func (a *App) downloadsView(c *ui.Context) {
 
 	ui.Column().Style(s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 36, 12, 36), s.Gap(14), s.Background(cBG))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
-			headingText("DOWNLOADS")
+			headingText("Offline files")
 			monoDynamic(func() string {
 				var total int64
 				for _, r := range rowsMemo.Get() {
@@ -417,21 +417,23 @@ func (a *App) downloadsView(c *ui.Context) {
 					})
 				}, func() {
 					ui.For(rowsMemo, func(r cbzRow) string { return r.path }, func(row cbzRow) {
-						ui.Row().Style(s.Width(s.Fill), s.Padding(10, 4), s.Align(s.Center), s.Gap(14)).Children(func() {
-							ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Height(58), s.Padding(0, 12), s.Radius(8), s.Align(s.Center), s.Gap(14), s.Hover(s.Background(cHover))).Children(func() {
+							ui.Box().Style(s.Width(32), s.Height(32), s.Radius(7), s.Background(cSurface), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+								iconEl("archive", 16, cAccentTxt)
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 								ui.Text(row.rec.Title+"  —  "+row.ch.Name).Style(s.Font(fontSans), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(cText), s.SingleLine(true))
 								monoLabel(fmt.Sprintf("%.1f MB  ·  %s", float64(row.size)/(1024*1024), row.path), 10.5, cFaint).Style(s.SingleLine(true))
 							})
-							smallPill("Read offline", false, func() {
+							pillButton(func() {
 								a.openChapter(c, row.rec, row.ch)
-							})
+							}, func() { pillLabel("Read", cText) })
 							pillButton(func() {
 								_ = os.Remove(row.path)
 								a.refreshSeriesMetaAsync(c)
 								c.Toast("Deleted offline chapter")
 							}, func() { pillLabel("Delete", cBad) })
 						})
-						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(cRule))
 					})
 				})
 			})

@@ -132,7 +132,7 @@ type Chapter struct {
 	URL           string  `json:"url"`
 	Name          string  `json:"name"`
 	DateUpload    int64   `json:"dateUpload,omitempty"`
-	ChapterNumber float64 `json:"chapterNumber,omitempty"`
+	ChapterNumber float64 `json:"chapterNumber"`
 	Scanlator     string  `json:"scanlator,omitempty"`
 }
 
